@@ -61,7 +61,7 @@ static int cmd_set(const struct shell *sh, size_t argc, char **argv)
 			return -EINVAL;
 		}
 		names = lesson_value_names[field];
-		count = VALUE_COUNT;
+		count = lesson_value_count(field);
 	}
 	int value = lookup(argv[2], names, count);
 	if (value < 0) {

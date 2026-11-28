@@ -133,6 +133,19 @@ VALUE Press Advances Once And Survives Reset
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    shape square
 
+XY Drift Is Saved And Cycles Back To Fixed Phase
+    Create Trainer
+    Boot Trainer    shape sine
+    Write Line To Uart    trainer settings set xy drift
+    Wait For Line On Uart    Saved xy drift
+    Write Line To Uart    trainer settings set mode xy
+    Wait For Line On Uart    Playback request: xy drift
+    Wait For Line On Uart    Saved mode xy
+    Reset Trainer    xy drift
+    Tap Key    12
+    Press Key    12    xy 0deg
+    Reset Trainer    xy 0deg
+
 Uncommitted Newest Preset Falls Back To Previous Save
     Create Trainer
     Boot Trainer    shape sine

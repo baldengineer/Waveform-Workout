@@ -11,12 +11,15 @@ static void test_panel(void)
 	static const int pixels[] = {7, 8, 6, 5, 4, 3};
 	static const int initial[] = {0, 2, 1, 0, 0, 0};
 	for (int m = 0; m < MODE_COUNT; ++m) {
+		unsigned int count = m == XY ? 4 : 3;
 		assert((int)s.mode == m);
 		assert(lesson_mode_pixel(&s) == (unsigned)pixels[m]);
-		for (int i = 0; i < 3; ++i) {
-			unsigned int v = (initial[m] + i) % 3;
+		assert(lesson_value_count(m) == count);
+		for (unsigned int i = 0; i < count; ++i) {
+			unsigned int v = (initial[m] + i) % count;
 			assert(s.value[m] == v);
-			assert(lesson_value_pixel(&s) == 2 - v);
+			assert(lesson_is_xy_drift(&s) == (m == XY && v == XY_DRIFT));
+			assert(lesson_value_pixel(&s) == (v == XY_DRIFT ? 1 : 2 - v));
 			lesson_next_value(&s);
 		}
 		lesson_next_value(&s);
@@ -44,7 +47,7 @@ static void test_edits_during_playback(void)
 			assert(lesson_output_changed(&before, &next) ==
 			       (m != field && (m >= DC || field >= DC)));
 			next = before;
-			next.value[field] = (next.value[field] + 1) % VALUE_COUNT;
+			next.value[field] = (next.value[field] + 1) % lesson_value_count(field);
 			bool used = (m < DC && field < DC) || field == m || (m == XY && field == AMP);
 			assert(lesson_output_changed(&before, &next) == used);
 		}
@@ -95,6 +98,38 @@ static void test_analog(void)
 	}
 }
 
+static void test_xy_drift(void)
+{
+	struct lesson s = LESSON_DEFAULT;
+	s.mode = XY;
+	s.value[XY] = XY_DRIFT;
+	unsigned int rate = lesson_sample_rate(&s);
+	assert(rate == 24000);
+	const double turn = 2 * acos(-1);
+	for (int amp = 0; amp < 3; ++amp) {
+		static const double peak[] = {0.1, 0.25, 0.5};
+		s.value[AMP] = amp;
+		struct xy_drift drift;
+		xy_drift_init(&drift, &s, 3447);
+
+		uint32_t samples[240];
+		xy_drift_fill(&drift, samples, 1); /* The DAC's priming sample. */
+		uint32_t first = samples[0];
+		assert(first == lesson_sample(&s, 0, 3447));
+		for (unsigned int start = 1; start <= rate; start += 240) {
+			xy_drift_fill(&drift, samples, 240);
+			for (unsigned int i = 0; i < 240; ++i) {
+				double t = (double)(start + i) / rate;
+				int a = expected_code(0.75 + peak[amp] * sin(turn * 1000 * t));
+				int b = expected_code(0.75 + peak[amp] * sin(turn * 1001 * t));
+				assert(abs((int)(samples[i] >> 16) - a) <= 1);
+				assert(abs((int)(samples[i] & 0xffff) - b) <= 2);
+			}
+		}
+		assert(samples[239] == first);
+	}
+}
+
 static void test_triggers(void)
 {
 	uint8_t a[RARE_PERIODS], b[RARE_PERIODS];
@@ -118,7 +153,8 @@ int main(void)
 	test_panel();
 	test_edits_during_playback();
 	test_analog();
+	test_xy_drift();
 	test_triggers();
-	puts("Front panel, analog presets, XY phase and trigger sequences passed.");
+	puts("Front panel, analog presets, XY phase and drift, and trigger sequences passed.");
 	return 0;
 }

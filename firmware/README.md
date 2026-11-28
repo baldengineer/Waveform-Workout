@@ -63,11 +63,18 @@ USB descriptors identify the device as `Waveform Workout`, with its MCU hardware
 
 Use DC coupling and a 1 MΩ input. Connect CH1 to J2 and CH2 to TP3 with ground at TP4. With fresh EEPROM, both channels should show matching 1 kHz sines from about +0.25 to +1.25 V.
 
-The panel starts dark on both battery and USB power. Press either button once to see the current row and value on the two green indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the panel is lit, MODE selects the next row and VALUE cycles its three positions. Two seconds after the last debounced press, all nine pixels go dark and the OLED releases J6 power. Holding a button or editing over USB does not extend the timeout.
+The panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the panel is lit, MODE selects the next row and VALUE cycles its settings. Two seconds after the last debounced press, all nine pixels go dark and the OLED releases J6 power. Holding a button or editing over USB does not extend the timeout.
 
 Between events the CPU enters ordinary Sleep while the active waveform timer and DMA continue driving the outputs. D12 gives a 20 ms heartbeat every five seconds during normal trainer operation and stays on after an application setup or update error.
 
 For a quick two-channel check, select XY and set its value to 90 degrees. In XY display with equal scales and centered traces, expect a circle. In normal time display, B leads A by 250 µs. XY uses the saved amplitude. TRIG runs at logic level and uses B to mark the exercise on A.
+
+For a moving Lissajous figure, select `drift` after 180 degrees. The center value LED lights blue and the optional OLED shows `drift`. A outputs a 1,000 Hz sine and B outputs a 1,001 Hz sine, so the relative phase makes one full turn per second. With both scope channels centered and set to equal scales in XY display, the trace cycles through lines, ellipses, and circles. The USB shell commands below select the same preset.
+
+```text
+trainer settings set xy drift
+trainer settings set mode xy
+```
 
 ## Saved settings
 
@@ -89,7 +96,7 @@ trainer settings set mode freq
 | `amp` | `200mVpp`, `500mVpp`, `1Vpp` | `1Vpp` |
 | `freq` | `100Hz`, `1kHz`, `10kHz` | `1kHz` |
 | `dc` | `250mV`, `500mV`, `1V` | `250mV` |
-| `xy` | `0deg`, `90deg`, `180deg` | `0deg` |
+| `xy` | `0deg`, `90deg`, `180deg`, `drift` | `0deg` |
 | `trig` | `rare-pulse`, `pulse-width`, `missing` | `rare-pulse` |
 | `oled_addr` (shell only) | `0x3C`, `0x3D` | `0x3D` |
 
@@ -137,6 +144,8 @@ For a board-only check, build the Zephyr sample `deps/zephyr/samples/basic/blink
 ## Firmware structure and host check
 
 `app/src/lesson.c` defines the presets, physical pixel order, packed DAC samples and trigger sequences. `usb_console.c` initializes USB CDC ACM and monitors cable power and VDD independently of the trainer loop; Zephyr's serial shell handles terminal input and output. `outputs.c` drives both DACs from TIM6 using circular DMA. In TRIG, TIM2 starts TIM21 over ITR0. Two internal TIM2 compares load the next A and B pulse widths through DMA halfway through each 100 µs period. The trigger tables store one byte per width. DMA expands each byte into a 16-bit timer compare value, which the timers latch at rollover. SPI2 uses separate DMA channels for the front-panel pixels. [STM32L0x2 reference manual, tables 51 and 95](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
+
+XY drift uses a shared DAC sample rate of 24 ksample/s and advances B's sine phase slightly faster than A's. Every 10 ms the DMA interrupt refills the half of the buffer that just finished playing. Both phases carry over to the next refill.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
 

@@ -64,7 +64,7 @@ static int submit_edit(struct panel_event event)
 int trainer_set(enum mode field, uint8_t value)
 {
 	if ((unsigned int)field > MODE_COUNT ||
-	    value >= (field == MODE_COUNT ? MODE_COUNT : VALUE_COUNT)) {
+	    value >= (field == MODE_COUNT ? MODE_COUNT : lesson_value_count(field))) {
 		return -EINVAL;
 	}
 	return submit_edit((struct panel_event){
@@ -100,7 +100,12 @@ static int display(const struct lesson *lesson)
 	struct led_rgb frame[DT_PROP(PIXELS, chain_length)] = {0};
 	if (lesson) {
 		frame[lesson_mode_pixel(lesson)].g = 4;
-		frame[lesson_value_pixel(lesson)].g = 4;
+		struct led_rgb *value = &frame[lesson_value_pixel(lesson)];
+		if (lesson_is_xy_drift(lesson)) {
+			value->b = 4;
+		} else {
+			value->g = 4;
+		}
 	}
 	int rc = pm_device_runtime_get(pixel_spi);
 	if (rc) {

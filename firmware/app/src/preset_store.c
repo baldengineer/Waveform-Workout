@@ -37,7 +37,8 @@ static bool decode(struct preset_record *record)
 		return false;
 	}
 	for (size_t i = 0; i < MODE_COUNT; ++i) {
-		if (record->value[i] >= VALUE_COUNT) {
+		unsigned int count = record->version == 1 ? VALUE_COUNT : lesson_value_count(i);
+		if (record->value[i] >= count) {
 			return false;
 		}
 	}

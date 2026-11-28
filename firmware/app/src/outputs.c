@@ -7,10 +7,12 @@
 #include <zephyr/kernel.h>
 #include <stm32_ll_bus.h>
 #include <stm32_ll_dac.h>
+#include <stm32_ll_dma.h>
 #include <stm32_ll_tim.h>
 
 #define USER DT_PATH(zephyr_user)
 #define DAC_NODE DT_NODELABEL(dac1)
+#define DAC_DMA ((DMA_TypeDef *)DT_REG_ADDR(DT_DMAS_CTLR_BY_NAME(DAC_NODE, dual)))
 #define MARKER_TIMER DT_NODELABEL(timers2)
 #define TIMER_HZ DT_PROP(DT_NODELABEL(rcc), clock_frequency)
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1 &&
@@ -38,8 +40,12 @@ static const struct dma_stream marker = DMA_STREAM(MARKER_TIMER, marker);
 
 /* outputs_idle() stops DMA before a new lesson fills either table. */
 BUILD_ASSERT(TRIGGER_PERIOD_US <= UINT8_MAX);
+/* At 24 ksample/s, each 10 ms half fits in the shared trigger table storage. */
+enum { DRIFT_HALF_SAMPLES = XY_DRIFT_CYCLE_SAMPLES * 10 };
+BUILD_ASSERT(2 * DRIFT_HALF_SAMPLES * sizeof(uint32_t) <= 2 * RARE_PERIODS);
+static struct xy_drift drift;
 static union {
-	uint32_t samples[CYCLE_SAMPLES];
+	uint32_t samples[2 * DRIFT_HALF_SAMPLES];
 	struct {
 		uint8_t pulse_us[RARE_PERIODS];
 		uint8_t marker_us[RARE_PERIODS];
@@ -47,7 +53,8 @@ static union {
 } tables;
 
 static int start_dma(const struct dma_stream *stream, const void *table, unsigned int count,
-		     size_t memory_width, size_t peripheral_width, volatile uint32_t *destination)
+		     size_t memory_width, size_t peripheral_width, volatile uint32_t *destination,
+		     dma_callback_t callback)
 {
 	struct dma_block_config block = {
 		.source_address = (uintptr_t)table, .dest_address = (uintptr_t)destination,
@@ -63,6 +70,7 @@ static int start_dma(const struct dma_stream *stream, const void *table, unsigne
 		.channel_priority = 2, .cyclic = true, .block_count = 1, .head_block = &block,
 		.source_data_size = memory_width, .dest_data_size = peripheral_width,
 		.source_burst_length = 1, .dest_burst_length = 1,
+		.dma_callback = callback,
 	};
 	int rc = dma_config(stream->device, stream->channel, &config);
 	return rc ? rc : dma_start(stream->device, stream->channel);
@@ -90,6 +98,8 @@ void outputs_idle(void)
 	TIM2->DIER = 0;
 	TIM2->CR1 = 0;
 	TIM21->CR1 = 0;
+	/* Zephyr's STM32 stop path leaves the half-transfer enable bit set. */
+	LL_DMA_DisableIT_HT(DAC_DMA, analog.channel);
 	dma_stop(analog.device, analog.channel);
 	dma_stop(pulse.device, pulse.channel);
 	dma_stop(marker.device, marker.channel);
@@ -170,12 +180,12 @@ static int start_trigger(uint8_t value)
 	unsigned int count = trigger_sequence(value, pulse_us, marker_us);
 	/* DMA zero-extends each byte to a timer compare halfword. */
 	int rc = start_dma(&pulse, pulse_us, count, sizeof(*pulse_us), sizeof(uint16_t),
-			   &TIM21->CCR1);
+			   &TIM21->CCR1, NULL);
 	if (rc) {
 		return rc;
 	}
 	rc = start_dma(&marker, marker_us, count, sizeof(*marker_us), sizeof(uint16_t),
-		       &TIM2->CCR2);
+		       &TIM2->CCR2, NULL);
 	if (rc) {
 		return rc;
 	}
@@ -188,6 +198,27 @@ static int start_trigger(uint8_t value)
 	return 0;
 }
 
+static void refill_drift(const struct device *dev, void *user_data, uint32_t channel, int status)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(user_data);
+	ARG_UNUSED(channel);
+
+	/* Zephyr's STM32 driver reports the half-transfer interrupt as BLOCK. */
+	switch (status) {
+	case DMA_STATUS_BLOCK:
+		xy_drift_fill(&drift, tables.samples, DRIFT_HALF_SAMPLES);
+		break;
+	case DMA_STATUS_COMPLETE:
+		xy_drift_fill(&drift, tables.samples + DRIFT_HALF_SAMPLES, DRIFT_HALF_SAMPLES);
+		break;
+	default:
+		TIM6->CR1 = 0;
+		DAC1->CR &= ~DAC_CR_DMAEN1;
+		break;
+	}
+}
+
 static int start_analog(const struct lesson *lesson)
 {
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM6 | LL_APB1_GRP1_PERIPH_DAC1);
@@ -196,6 +227,8 @@ static int start_analog(const struct lesson *lesson)
 	unsigned int count = CYCLE_SAMPLES;
 	unsigned int rate = lesson_sample_rate(lesson);
 	bool playback = lesson->mode != DC;
+	dma_callback_t callback = NULL;
+	uint32_t first;
 	if (IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST)) {
 		/* The DMA table starts with phase 1. Phase 0 is primed below. */
 		static const uint16_t codes[] = {1457, 1457, 324, 324};
@@ -205,18 +238,26 @@ static int start_analog(const struct lesson *lesson)
 			uint32_t code = codes[(i + 1) % count];
 			samples[i] = (code << 16) | code;
 		}
+		first = samples[count - 1];
+	} else if (lesson_is_xy_drift(lesson)) {
+		count = ARRAY_SIZE(tables.samples);
+		xy_drift_init(&drift, lesson, dac_a.vref_mv);
+		xy_drift_fill(&drift, &first, 1);
+		xy_drift_fill(&drift, samples, count);
+		callback = refill_drift;
 	} else {
 		count = playback ? CYCLE_SAMPLES : 1;
 		for (unsigned int i = 0; i < count; ++i) {
 			samples[i] = lesson_sample(lesson, (i + 1) % count, dac_a.vref_mv);
 		}
+		first = samples[count - 1];
 	}
 	TIM6->ARR = TIMER_HZ / rate - 1;
 	DAC1->SR = DAC_SR_DMAUDR1;
-	DAC1->DHR12RD = samples[count - 1];
+	DAC1->DHR12RD = first;
 	if (playback) {
 		int rc = start_dma(&analog, samples, count, sizeof(*samples), sizeof(uint32_t),
-				   &DAC1->DHR12RD);
+				   &DAC1->DHR12RD, callback);
 		if (rc) {
 			return rc;
 		}
