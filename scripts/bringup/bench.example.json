@@ -1,0 +1,8 @@
+{
+  "board": "<board lot or serial>",
+  "smu": "TCPIP0::<2450 hostname>::inst0::INSTR",
+  "scope": "TCPIP0::<scope hostname>::inst0::INSTR",
+  "port": null,
+  "trainer_serial": null,
+  "probe_serial": null
+}
