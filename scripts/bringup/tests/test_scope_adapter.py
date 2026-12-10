@@ -10,7 +10,7 @@ import scope_adapter as driver
 
 
 class ScopeResource:
-    def __init__(self, idn="TEKTRONIX,MSO68B,B000001,CF:91.1CT FV:2.0"):
+    def __init__(self, idn="TEKTRONIX,MSO58B,B000001,CF:91.1CT FV:2.0"):
         self.idn = idn
         self.writes = []
         self.blocks = []

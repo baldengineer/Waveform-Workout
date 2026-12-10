@@ -26,7 +26,7 @@ For first power, leave `J1`, `J3` and `J6` disconnected. Hold `SW4` RESET throug
 
 ## Set up the PC once
 
-The supplied scope driver recognizes Tektronix **MSO58, MSO58B, and MSO68B**. It checks `*IDN?` before configuring the scope. The 2450 must use its native **SCPI** command set. The driver opens the output relay in the off state. The scope setup is replaced by the test setup, so save any acquisition you want to keep before running. [Tektronix scope programmer manual](https://download.tek.com/manual/4-5-6_MSO_Programmer_077130526.pdf) · [Keithley 2450 reference manual](https://download.tek.com/manual/2450-901-01E_Sept_2019_Ref.pdf)
+This bench uses a **Tektronix MSO58B** and a **Keithley 2450**. Enter the MSO58B’s VISA address in `scope` and the 2450’s address in `smu`. The runner identifies the scope using `*IDN?` and configures all eight channels. Save any acquisition you want to keep before running. Set the 2450 to its native **SCPI** command set. The runner opens its output relay in the off state. [Tektronix scope programmer manual](https://download.tek.com/manual/4-5-6_MSO_Programmer_077130526.pdf) · [Keithley 2450 reference manual](https://download.tek.com/manual/2450-901-01E_Sept_2019_Ref.pdf)
 
 From the repository root in PowerShell, use Python 3.10+ with PyVISA, pyserial, and a working VISA backend (such as NI-VISA or TekVISA). On the development PC, `py -3.12` has both Python packages. On a fresh bench PC, install them with `py -3.12 -m pip install -r scripts/bringup/requirements.txt`.
 
