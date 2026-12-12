@@ -101,10 +101,10 @@ Bounce Key During Shell Edit
 Check Pixel Frame
     [Arguments]    ${count}    @{green_pixels}
     ${received}=    Execute Command    sysbus.spi2.pixels LastFrame
-    # Green level 4 encodes as 88 88 8C 88. Each red and blue byte encodes to four 88s.
-    ${pixels}=    Evaluate    ['88' * 12] * 9
+    # GRB: green level 4 encodes as 44 44 46 44; red and blue are zero.
+    ${pixels}=    Evaluate    ['44' * 12] * 9
     FOR    ${index}    IN    @{green_pixels}
-        Set List Value    ${pixels}    ${index}    88888C888888888888888888
+        Set List Value    ${pixels}    ${index}    444446444444444444444444
     END
     ${expected}=    Evaluate    ''.join($pixels)
     Should Be Equal    ${received.strip()}    ${expected}
@@ -339,9 +339,12 @@ Panel Edit Restarts Two Second Indicator Timeout
     Tap Key    14
     Check J6 Power    ${True}
     Check Pixel Frame    6    7    1
+    # Select the third SHAPE value: VAL 3 is the first pixel on the wire.
+    Press Key    12    shape triangle
+    Check Pixel Frame    7    7    0
     Wait For Log Entry    i2c1.panel: Received 2 bytes: [0x0, 0xAF]
     Wait For Log Entry    i2c1.panel: Received 2 bytes: [0x0, 0xAF]
-    Check Test Counter    test_playback_requests    3
+    Check Test Counter    test_playback_requests    4
     Check Test Counter    test_idle_requests    0
 
 Battery Heartbeat Leaves The Panel Asleep

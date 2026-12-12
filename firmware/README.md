@@ -168,4 +168,4 @@ The [Renode test plan](tests/renode/README.md) covers front-panel debounce, indi
 | STEMMA QT | `zephyr_i2c` is J6. Enable the `qt_vdd` regulator before the first transaction. The bus uses switched external pull-ups. The OLED build powers J6 for discovery and keeps it on while the panel is in use. |
 | Native USB | `zephyr_udc0` uses HSI48 with clock recovery from USB frames. The application connects CDC ACM to `zephyr,console` and `zephyr,shell-uart`. `vbus-present-gpios` on `/zephyr,user` and the `volt-sensor0` supply-voltage reading gate USB attachment. |
 
-The 3 MHz pixel encoding gives a nominal 1.00 µs zero-bit low interval, at the upper timing limit for the fitted LEDs. Check the waveform at TP21 during bring-up.
+At boot the trainer sends an all-off frame. At TP21 (marked **LED DATA**), check that all 216 high pulses, including the first one for VAL 3, are about 333 ns wide. The 3 MHz encoding starts and ends each symbol low; a one is about 667 ns high. The nominal 1.00 µs zero-bit low interval is at the fitted LEDs' upper limit. After the last pulse, check that the data line stays low for at least 280 µs to latch the frame.

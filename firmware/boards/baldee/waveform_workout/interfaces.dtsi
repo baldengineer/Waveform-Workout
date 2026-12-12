@@ -24,11 +24,14 @@
 		reg = <0>;
 		chain-length = <9>;
 		color-mapping = <LED_COLOR_ID_GREEN LED_COLOR_ID_RED LED_COLOR_ID_BLUE>;
-		/* 3 MHz SPI, two 4-bit symbols per byte: 0 = 1000, 1 = 1100. */
+		/* At 3 MHz, 0100 and 0110 give 333 ns and 667 ns high.
+		 * Start and end low so the STM32's first-bit setup time
+		 * cannot stretch the green MSB of the first LED.
+		 */
 		spi-max-frequency = <3000000>;
 		bits-per-symbol = <4>;
-		spi-zero-frame = <0x8>;
-		spi-one-frame = <0xc>;
+		spi-zero-frame = <0x4>;
+		spi-one-frame = <0x6>;
 		reset-delay = <300>;
 	};
 };
