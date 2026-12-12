@@ -3,3 +3,6 @@
 /deps/
 /build*/
 /.venv/
+
+# Local oscilloscope captures.
+/traces/
