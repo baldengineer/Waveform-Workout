@@ -4,7 +4,7 @@ import math
 from types import SimpleNamespace
 
 from .scope_adapter import Trace
-from .trainer import DRIFT_BEATS
+from .trainer import DRIFT_A_HZ, DRIFT_BEATS
 
 
 class SimulatedBench:
@@ -83,9 +83,12 @@ class SimulatedScope:
         selector = vdd
         if self.bench.powered and not self.bench.trainer.reset_held:
             amp = {'200mVpp': .2, '500mVpp': .5, '1Vpp': 1}[s['amp']]
-            hz = 1000 if s['mode'] == 'xy' else {'100Hz': 100, '1kHz': 1000, '10kHz': 10000}[s['freq']]
             xy = 'drift0.1' if s['xy'] == 'drift' else s['xy']
             beat = DRIFT_BEATS.get(xy)
+            if s['mode'] == 'xy':
+                hz = DRIFT_A_HZ if beat else 1000
+            else:
+                hz = {'100Hz': 100, '1kHz': 1000, '10kHz': 10000}[s['freq']]
             for i in range(n):
                 t = (i+0.37)*dt + .000027
                 p = (t*hz) % 1

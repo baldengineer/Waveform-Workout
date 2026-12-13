@@ -93,7 +93,7 @@ void oled_show(const struct lesson *lesson)
 			unsigned int rate = lesson_nominal_millihz(&lesson->freq);
 			snprintk(text, sizeof(text), "%u.%03u Hz", rate / 1000, rate % 1000);
 		} else {
-			unsigned int beat = lesson_nominal_millihz(&lesson->drift) - XY_BASE_HZ * 1000;
+			unsigned int beat = lesson_beat_millihz(&lesson->drift);
 			snprintk(text, sizeof(text), "+%u.%03u Hz", beat / 1000, beat % 1000);
 		}
 		label = text;

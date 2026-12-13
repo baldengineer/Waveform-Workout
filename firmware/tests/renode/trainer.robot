@@ -172,9 +172,9 @@ XY VALUE Cycles Through Green Phases And Three Saved Blue Drift Rates
     Press Key    12    xy 180deg
     Check Pixel Frame    4    4    0
     FOR    ${rate}    ${nominal}    ${pixel}    IN
-    ...    0.1    0.104    2
-    ...    0.3    0.306    1
-    ...    0.5    0.486    0
+    ...    0.1    0.084    2
+    ...    0.3    0.251    1
+    ...    0.5    0.502    0
         Press Key    12    xy drift${rate}
         Write Line To Uart    drift
         Wait For Line On Uart    drift ${rate}00 Hz (nominal ${nominal} Hz, preset)
@@ -197,7 +197,7 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
     Write Line To Uart    drift preset
-    Wait For Line On Uart    drift 0.100 Hz (nominal 0.104 Hz, preset)
+    Wait For Line On Uart    drift 0.100 Hz (nominal 0.084 Hz, preset)
     Check Test Counter    test_playback_requests    1
     Write Line To Uart    xy drift0.3
     Wait For Line On Uart    Saved xy drift0.3
@@ -205,6 +205,12 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Wait For Line On Uart    Saved mode xy
     Check Test Counter    test_playback_requests    2
     ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    # The matching temporary beat and preset use the same clocks and keep phase.
+    Write Line To Uart    drift 0.3
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.251 Hz, temporary)
+    Write Line To Uart    drift preset
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.251 Hz, preset)
+    Check Test Counter    test_playback_requests    2
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
     FOR    ${invalid}    IN    0.049    20.001    1.2345    1Hz
@@ -219,7 +225,7 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Wait For Line On Uart    drift 0.251 Hz (nominal 0.250 Hz, temporary)
     Check Test Counter    test_playback_requests    3
     Write Line To Uart    drift preset
-    Wait For Line On Uart    drift 0.300 Hz (nominal 0.306 Hz, preset)
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.251 Hz, preset)
     Check Test Counter    test_playback_requests    4
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
@@ -227,7 +233,7 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Should Be Equal    ${after}    ${before}
     Reset Trainer    xy drift0.3
     Write Line To Uart    drift
-    Wait For Line On Uart    drift 0.300 Hz (nominal 0.306 Hz, preset)
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.251 Hz, preset)
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
     Write Line To Uart    mode shape
@@ -239,7 +245,7 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Write Line To Uart    trainer settings set xy drift
     Wait For Line On Uart    Saved xy drift0.1
     Write Line To Uart    drift
-    Wait For Line On Uart    drift 0.100 Hz (nominal 0.104 Hz, preset)
+    Wait For Line On Uart    drift 0.100 Hz (nominal 0.084 Hz, preset)
 
 Uncommitted Newest Preset Falls Back To Previous Save
     Create Trainer

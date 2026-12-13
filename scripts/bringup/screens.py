@@ -3,6 +3,8 @@
 import math
 from statistics import fmean, median
 
+from .trainer import DRIFT_A_HZ, DRIFT_BEATS
+
 
 CHANNELS = ("TP11_SW_OUT", "TP1_I_SOURCE", "TP2_I_LOAD", "TP7_VDD",
             "J2_OUT_A", "TP3_OUT_B", "TP23_BUF_A", "TP24_B_SEL")
@@ -221,9 +223,9 @@ def marker_interval(traces):
 
 def drift_screen(traces):
     selector(traces, True)
-    expected_beat = .486  # Blue VAL 3, the largest beat in the 200 ms capture.
+    expected_beat = DRIFT_BEATS['drift0.5']  # Blue VAL 3 gives the most drift in 200 ms.
     frequencies = {}
-    for ch, expected in ((5, 1000), (6, 1000 + expected_beat), (7, 1000)):
+    for ch, expected in ((5, DRIFT_A_HZ), (6, DRIFT_A_HZ + expected_beat), (7, DRIFT_A_HZ)):
         t = traces[ch]
         window(f'CH{ch} drift Vpp', max(t.volts)-min(t.volts), .95, 1.05)
         window(f'CH{ch} drift mean (V)', fmean(t.volts), .725, .775)

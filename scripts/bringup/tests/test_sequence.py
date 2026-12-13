@@ -20,7 +20,10 @@ class SequenceTests(unittest.TestCase):
         _, settings, scale, check = next(stage for stage in exercises() if stage[0] == 'xy-drift')
         self.assertEqual(settings['xy'], 'drift0.5')
         bench.settings.update(settings)
-        self.assertAlmostEqual(check(bench.scope.capture(scale))['B_minus_A_hz'], .486, delta=.001)
+        measured = check(bench.scope.capture(scale))
+        self.assertAlmostEqual(measured['A_hz'], 1002.004, delta=.001)
+        self.assertAlmostEqual(measured['B_hz'], 1002.506, delta=.001)
+        self.assertAlmostEqual(measured['B_minus_A_hz'], .502, delta=.001)
         for slower in ('drift0.1', 'drift0.3'):
             bench.settings['xy'] = slower
             with self.assertRaisesRegex(screens.ScreenFailure, 'B minus A'):

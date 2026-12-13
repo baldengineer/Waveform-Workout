@@ -75,7 +75,7 @@ For a qualified, low-current accessory already fitted to `J6`, append `--qt-addr
 | Cold start and power | The source is in regulation. TP1/TP2 have headroom and TP7 settles in range. Each saved powered exercise also checks all four supply traces. |
 | Analog A/B and BUF_A | Sine at `100 Hz`, `1 kHz`, `10 kHz`, each amplitude preset, and `1 kHz` square and triangle. Check Vpp `±5%`, mean `0.75 V ±25 mV`, mean period `±2%`, individual periods `±5%`, waveform shape and relative fundamental phase. |
 | DC | A, B and BUF_A at `0.25`, `0.50` and `1.00 V`, each within `±25 mV`. B_SEL stays high. |
-| XY | B leads A by `0°`, `90°` or `180°` within `±5°`. The drift check selects blue VAL 3 (`xy drift0.5`) and checks about `1,000 Hz` on A and `1,000.486 Hz` on B, with a difference of `0.486 ±0.080 Hz`. |
+| XY | B leads A by `0°`, `90°` or `180°` within `±5°`. The drift check selects blue VAL 3 (`xy drift0.5`). A and BUF_A should be within `±2%` of `1,002.004 Hz` and B within `±2%` of `1,002.506 Hz`. B must exceed A by `0.502 ±0.080 Hz`. |
 | Digital trigger | B_SEL goes low. A cycles through `10/40/80 µs` and B marks the narrow pulse. A real B edge triggers a close-up of the `2 µs` rare pulse or missing pulse and its neighbors. A second, longer recording checks the `100 ms ±2 ms` marker repetition in each mode. |
 | EEPROM and USB | Before edits, save all settings. Power-cycle with XY at `90°`, check the physical phase before sending USB commands, reopen CDC, compare the complete saved preset, then restore the original settings and verify readback. |
 | End of run | 2450 confirms output off and the scope checks that the probe points discharge with USB and optional debugger still attached. |

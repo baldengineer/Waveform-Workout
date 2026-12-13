@@ -41,21 +41,22 @@ void lesson_next_value(struct lesson *lesson)
 	lesson_set_value(lesson, mode, (lesson->value[mode] + 1) % lesson_value_count(mode));
 }
 
+/* A takes 998 x 24 = 23952 ticks. Shorten B by 2, 6 or 12 ticks per
+ * turn, keeping both DACs above 850 kS/s with no table refills.
+ */
+static const struct tuning drift_presets[VALUE_COUNT] = {
+	{ .requested = 100, .samples = 958, .ticks = 25, .cycles = 1, .flash_a = true },
+	{ .requested = 300, .samples = 921, .ticks = 26, .cycles = 1, .flash_a = true },
+	{ .requested = 500, .samples = 855, .ticks = 28, .cycles = 1, .flash_a = true },
+};
+
 const struct tuning *lesson_drift(const struct lesson *lesson)
 {
-	/* Same TIM7 settings as "drift 0.1", "drift 0.3" and "drift 0.5".
-	 * Avoid searching all timer dividers on each button press or EEPROM read.
-	 */
-	static const struct tuning presets[VALUE_COUNT] = {
-		{ .requested = 100, .samples = 331, .ticks = 145, .cycles = 2 },
-		{ .requested = 300, .samples = 493, .ticks = 146, .cycles = 3 },
-		{ .requested = 500, .samples = 389, .ticks = 185, .cycles = 3 },
-	};
 	unsigned int xy = lesson->value[XY];
 	if (lesson->drift.requested) {
 		return &lesson->drift;
 	}
-	return &presets[xy >= XY_DRIFT ? xy - XY_DRIFT : 0];
+	return &drift_presets[xy >= XY_DRIFT ? xy - XY_DRIFT : 0];
 }
 
 const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT] = {7, 8, 6, 5, 4, 3, 2, 1, 0};
@@ -68,7 +69,8 @@ unsigned int lesson_mode_pixel(const struct lesson *lesson)
 static bool timing_changed(const struct tuning *a, const struct tuning *b)
 {
 	/* Adjacent requests can land on the same timer setting. Keep phase in that case. */
-	return a->samples != b->samples || a->ticks != b->ticks || a->cycles != b->cycles;
+	return a->samples != b->samples || a->ticks != b->ticks || a->cycles != b->cycles ||
+	       a->flash_a != b->flash_a;
 }
 
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next)
@@ -107,6 +109,13 @@ static const int scale_uv[] = {10, 25, 50};
  */
 static struct tuning choose_timing(unsigned int requested, bool drift)
 {
+	if (drift) {
+		for (unsigned int i = 0; i < VALUE_COUNT; ++i) {
+			if (requested == drift_presets[i].requested) {
+				return drift_presets[i];
+			}
+		}
+	}
 	struct tuning best = { .requested = requested };
 	unsigned int target = drift ? XY_BASE_HZ * 1000 + requested : requested;
 	unsigned int step = drift ? 1 : 4;
@@ -132,7 +141,7 @@ static struct tuning choose_timing(unsigned int requested, bool drift)
 			if (!best_period || error * best_period < best_error * period ||
 			    (error * best_period == best_error * period &&
 			     n * best.cycles > best.samples * cycles)) {
-				best = (struct tuning){ requested, n, ticks, cycles };
+				best = (struct tuning){ requested, n, ticks, cycles, false };
 				best_period = period;
 				best_error = error;
 				if (!error) {
@@ -167,10 +176,22 @@ unsigned int lesson_nominal_millihz(const struct tuning *tuning)
 	return (WAVE_TIMER_HZ * 1000ULL * tuning->cycles + period / 2) / period;
 }
 
+unsigned int lesson_beat_millihz(const struct tuning *drift)
+{
+	if (!drift->flash_a) {
+		return lesson_nominal_millihz(drift) - XY_BASE_HZ * 1000;
+	}
+	/* Round B minus A once. Neither frequency is an integer here. */
+	unsigned int a = DRIFT_A_SAMPLES * DRIFT_A_TICKS;
+	unsigned int b = drift->samples * drift->ticks;
+	return (WAVE_TIMER_HZ * 1000ULL * (a - b) + a * b / 2) / (a * b);
+}
+
 unsigned int lesson_cycle_samples(const struct lesson *lesson)
 {
 	if (lesson->mode == XY) {
-		return XY_SAMPLES;
+		return lesson_is_xy_drift(lesson) && lesson_drift(lesson)->flash_a ?
+		       DRIFT_A_SAMPLES : XY_SAMPLES;
 	}
 	if (lesson->mode == DC) {
 		return 1;
@@ -189,7 +210,8 @@ unsigned int lesson_sample_ticks(const struct lesson *lesson)
 		return 0;
 	}
 	if (lesson->mode == XY) {
-		return WAVE_TIMER_HZ / (XY_BASE_HZ * XY_SAMPLES);
+		return lesson_is_xy_drift(lesson) && lesson_drift(lesson)->flash_a ?
+		       DRIFT_A_TICKS : WAVE_TIMER_HZ / (XY_BASE_HZ * XY_SAMPLES);
 	}
 	if (lesson->freq.requested) {
 		return lesson->freq.ticks;
@@ -291,10 +313,13 @@ uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, 
 	int scale = scale_uv[lesson->value[AMP]];
 	if (lesson_is_xy_drift(lesson)) {
 		const struct tuning *drift = lesson_drift(lesson);
-		fill_wave(table->drift.a, XY_SAMPLES, 0, scale, vref_mv);
-		fill_drift_b(table->drift.b, drift, scale, vref_mv);
-		return ((uint32_t)table->drift.a[XY_SAMPLES - 1] << 16) |
-		       table->drift.b[drift->samples - 1];
+		uint16_t *b = lesson_drift_buffer(table, drift);
+		if (!drift->flash_a) {
+			fill_wave(table->drift.a, XY_SAMPLES, 0, scale, vref_mv);
+		}
+		fill_drift_b(b, drift, scale, vref_mv);
+		/* Both channels start at the same 750 mV center code. */
+		return b[drift->samples - 1] * 0x10001u;
 	}
 	fill_wave(table->mono, count, shape, scale, vref_mv);
 	if (lesson->mode != XY) {

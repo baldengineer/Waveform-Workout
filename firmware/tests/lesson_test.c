@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "lesson.h"
+#include "drift_sines.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -66,8 +67,8 @@ static void check_drift_sine(const uint16_t *samples, unsigned int count, double
 		double angle = 2 * acos(-1) * (i + 1) / count;
 		double volts = 0.75 + vpp * sin(angle) / 2;
 		assert(abs(samples[i] - expected_code(volts, vref_mv)) <= 1);
-		/* Even at 1 Vpp, keep each step below 8 mV including wraparound. */
-		assert(abs(samples[i] - previous) * vref_mv < 8 * 4096);
+		/* Include wraparound. Limit the blue presets to 5 mV at 1 Vpp. */
+		assert(abs(samples[i] - previous) * vref_mv < (count >= 850 ? 5 : 8) * 4096);
 		previous = samples[i];
 	}
 }
@@ -200,7 +201,8 @@ static void test_frequency(void)
 static void test_drift_presets(void)
 {
 	static const unsigned int requested[] = {100, 300, 500};
-	static const unsigned int nominal[] = {104, 306, 486};
+	static const unsigned int nominal[] = {84, 251, 502};
+	static const double swing[] = {0.20, 0.50, 1.00};
 	struct lesson s = LESSON_DEFAULT;
 	s.mode = XY;
 	lesson_set_value(&s, XY, 2);
@@ -211,7 +213,24 @@ static void test_drift_presets(void)
 		assert(!s.drift.requested && lesson_is_xy_drift(&s));
 		const struct tuning *preset = lesson_drift(&s);
 		assert(preset->requested == requested[i]);
-		assert(lesson_nominal_millihz(preset) == 1000000 + nominal[i]);
+		assert(preset->flash_a && preset->cycles == 1);
+		assert(lesson_cycle_samples(&s) == 998 && lesson_sample_ticks(&s) == 24);
+		assert(preset->samples >= 850 && preset->samples <= MONO_SAMPLES);
+		assert(preset->ticks >= 24 && preset->ticks <= 28);
+		double a_hz = 24000000.0 / (lesson_cycle_samples(&s) * lesson_sample_ticks(&s));
+		double b_hz = 24000000.0 / (preset->samples * preset->ticks);
+		assert(lesson_beat_millihz(preset) == nominal[i]);
+		assert(lround(1000 * (b_hz - a_hz)) == nominal[i]);
+		for (unsigned int amp = 0; amp < VALUE_COUNT; ++amp) {
+			s.value[AMP] = amp;
+			union dac_table table;
+			memset(&table, 0xff, sizeof(table));
+			uint32_t first = lesson_fill_cycle(&s, &table, 3447);
+			assert(first == expected_code(0.75, 3447) * 0x10001u);
+			check_drift_sine(drift_sines[amp], DRIFT_A_SAMPLES, swing[amp], 3447);
+			check_drift_sine(table.mono, preset->samples, swing[amp], 3447);
+			assert(preset->samples == MONO_SAMPLES || table.mono[preset->samples] == UINT16_MAX);
+		}
 		struct lesson manual = s;
 		assert(lesson_tune(&manual, XY, requested[i]));
 		assert(!lesson_output_changed(&s, &manual));
@@ -246,6 +265,11 @@ static void test_drift_tuning(void)
 		assert(lesson_tune(&s, XY, beat));
 		unsigned int n = s.drift.samples;
 		unsigned int k = s.drift.cycles;
+		assert(abs((int)lesson_beat_millihz(&s.drift) - (int)beat) <= 86);
+		if (s.drift.flash_a) {
+			assert(beat == 100 || beat == 300 || beat == 500);
+			continue; /* Covered with all amplitudes in test_drift_presets. */
+		}
 		assert(lesson_cycle_samples(&s) == 500 && lesson_sample_ticks(&s) == 48);
 		assert(k >= 1 && k <= 3 && n <= XY_SAMPLES && n >= k * 128);
 		assert(s.drift.ticks >= 24);
@@ -271,7 +295,7 @@ static void test_drift_tuning(void)
 	assert(seen == 0x0e);
 	assert(lesson_tune(&s, XY, 0));
 	assert(!lesson_output_changed(&before, &s));
-	assert(lesson_nominal_millihz(lesson_drift(&s)) == 1000104);
+	assert(lesson_beat_millihz(lesson_drift(&s)) == 84);
 	s.mode = AMP;
 	assert(lesson_sample_ticks(&s) == 26 && lesson_cycle_samples(&s) == 748);
 }

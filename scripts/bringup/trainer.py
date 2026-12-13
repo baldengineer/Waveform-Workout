@@ -11,8 +11,13 @@ import subprocess
 import time
 
 
-# Nominal B minus A in Hz, in blue VAL 1 through VAL 3 order.
-DRIFT_BEATS = {"drift0.1": .104, "drift0.3": .306, "drift0.5": .486}
+# Blue XY presets use one sine cycle per DMA table. Each period is samples × timer ticks.
+DRIFT_A_HZ = 24_000_000 / (998 * 24)
+DRIFT_BEATS = {
+    "drift0.1": 24_000_000 / (958 * 25) - DRIFT_A_HZ,
+    "drift0.3": 24_000_000 / (921 * 26) - DRIFT_A_HZ,
+    "drift0.5": 24_000_000 / (855 * 28) - DRIFT_A_HZ,
+}
 VALUES = {
     "shape": ("sine", "square", "triangle"),
     "amp": ("200mVpp", "500mVpp", "1Vpp"),

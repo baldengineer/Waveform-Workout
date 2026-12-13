@@ -17,6 +17,8 @@ enum {
 	DRIFT_MAX_MILLIHZ = 20000,
 	XY_SAMPLES = MONO_SAMPLES / 2,
 	XY_BASE_HZ = 1000,
+	DRIFT_A_SAMPLES = 998,
+	DRIFT_A_TICKS = WAVE_TIMER_HZ / DAC_MAX_RATE,
 	TRIGGER_PERIOD_US = 100,
 	RARE_PERIODS = 1000,
 };
@@ -26,7 +28,8 @@ struct tuning {
 	uint16_t requested;
 	uint16_t samples;
 	uint16_t ticks;
-	uint16_t cycles;
+	uint8_t cycles;
+	bool flash_a; /* A plays from flash, leaving the entire RAM table for B. */
 };
 
 struct lesson {
@@ -52,6 +55,11 @@ union dac_table {
 	} drift;
 };
 
+static inline uint16_t *lesson_drift_buffer(union dac_table *table, const struct tuning *drift)
+{
+	return drift->flash_a ? table->mono : table->drift.b;
+}
+
 static inline bool lesson_is_xy_drift(const struct lesson *lesson)
 {
 	return lesson->mode == XY && lesson->value[XY] >= XY_DRIFT;
@@ -70,6 +78,7 @@ const struct tuning *lesson_drift(const struct lesson *lesson);
 /* Zero restores the preset. Only FREQ and XY have temporary tuning. */
 bool lesson_tune(struct lesson *lesson, enum mode field, unsigned int requested);
 unsigned int lesson_nominal_millihz(const struct tuning *tuning);
+unsigned int lesson_beat_millihz(const struct tuning *drift);
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next);
 unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);

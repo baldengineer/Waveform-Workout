@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "outputs.h"
+#include "drift_sines.h"
 #include <zephyr/drivers/dac.h>
 #include <zephyr/drivers/dma.h>
 #include <zephyr/drivers/gpio.h>
@@ -18,6 +19,7 @@ BUILD_ASSERT(DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1 &&
 	     DT_PROP(DT_NODELABEL(rcc), apb2_prescaler) == 1);
 BUILD_ASSERT(TIMER_HZ % DAC_MAX_RATE == 0 && TIMER_HZ % (100 * MONO_SAMPLES) == 0);
 BUILD_ASSERT(TIMER_HZ % (XY_BASE_HZ * XY_SAMPLES) == 0);
+BUILD_ASSERT(ARRAY_SIZE(drift_sines) == VALUE_COUNT);
 
 static const struct gpio_dt_spec selectors[] = {
 	GPIO_DT_SPEC_GET(USER, a_select_gpios), GPIO_DT_SPEC_GET(USER, b_select_gpios)
@@ -239,8 +241,12 @@ static int start_analog(const struct lesson *lesson)
 	DAC1->DHR12RD = first;
 	if (mono || drift) {
 		/* Separate streams let B wrap independently in drift mode. */
-		const uint16_t *a = drift ? tables.dac.drift.a : tables.dac.mono;
-		const uint16_t *b = drift ? tables.dac.drift.b : tables.dac.mono;
+		const uint16_t *a = tables.dac.mono;
+		const uint16_t *b = tables.dac.mono;
+		if (drift) {
+			a = drift->flash_a ? drift_sines[lesson->value[AMP]] : tables.dac.drift.a;
+			b = lesson_drift_buffer(&tables.dac, drift);
+		}
 		int rc = start_dma(&analog, b, drift ? drift->samples : count,
 				   sizeof(*b), sizeof(uint32_t), &DAC1->DHR12R1);
 		if (!rc) {

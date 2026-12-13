@@ -54,7 +54,7 @@ static void print_tuning(const struct shell *sh, const struct lesson *live, enum
 			    (unsigned int)live->freq.requested, mhz / 1000, mhz % 1000);
 	} else {
 		const struct tuning *drift = lesson_drift(live);
-		unsigned int beat = lesson_nominal_millihz(drift) - XY_BASE_HZ * 1000;
+		unsigned int beat = lesson_beat_millihz(drift);
 		unsigned int requested = drift->requested;
 		shell_print(sh, "drift %u.%03u Hz (nominal %u.%03u Hz, %s)",
 			    requested / 1000, requested % 1000, beat / 1000, beat % 1000,
