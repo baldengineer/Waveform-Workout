@@ -5,6 +5,7 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Case | Stimulus | Acceptance |
 | --- | --- | --- |
 | VALUE and restart | Boot from empty EEPROM, press and release PB12, then reset. | Playback starts at sine, advances to square once, and restores square. The shell reads square from EEPROM. |
+| XY drift beat | Set and clear a 0.25 Hz beat in SHAPE and XY drift, try invalid inputs and reset. | Only XY drift restarts on beat changes. The shell reports 0.250 Hz for the override and 1.001 Hz after `drift preset` or reset. The override leaves EEPROM unchanged. |
 | Incomplete preset | Save square and triangle, then clear the second slot's commit marker. | Reset restores square. This represents the EEPROM contents before the final commit byte is written. |
 | Bad checksum | Change the newest record's shape byte while retaining its commit marker. | Reset restores the older square preset. |
 | Legacy format and sequence wrap | Seed a version 1 square preset at sequence 255 and press VALUE. | The old preset loads with OLED address 0x3D, a two-second LED timeout and board ID 0. The new slot uses version 4 and sequence 0. Reset selects triangle. |
@@ -14,6 +15,8 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Firmware version | Read `app version` and `app build-version`. Run `version` before and after assigning board ID 42. | Both summaries match the application version, build number, Git hash and dirty flag. They report the UART console, Zephyr version and current board ID. Queries preserve both EEPROM slots and leave playback running. |
 | MODE and shell | Press and release PB14, read settings, then set amplitude through the shell. | MODE selects amplitude. After reset the playback request specifies 500 mVpp. |
 | Native shell shortcuts | Read and set the waveform fields and OLED address, try an invalid frequency, then reset and mix short and long commands. | Both syntaxes read the same saved preset, including XY drift and the alternate OLED address. Invalid input preserves the previous value. |
+| Numeric frequency | Set 1, 10,000 and 1,234 Hz, try invalid inputs, read the settings and run `freq preset`. | At 1,234 Hz the shell reports 1,234.060 Hz nominal. Invalid requests leave playback alone. Clearing the override restores 1 kHz and both EEPROM slots stay unchanged. |
+| Frequency override lifetime | Set a temporary frequency during XY, return to the waveform editor, change shape and amplitude, then test preset selection, VALUE and reset. | XY playback continues untouched. Waveform edits retain the temporary frequency. Selecting even the same saved frequency, pressing VALUE on the FREQ row or resetting clears the override. |
 | Empty J6 | Boot and run `i2c_scan` with no I²C target, then press VALUE. | The scan reports zero devices, PB5 releases the active-low rail enable, and the panel advances to square. |
 | Default OLED | Connect an I²C target at 0x3D. | The target receives the SSD1306 display-on command, the scan finds only 0x3D, and J6 stays enabled. |
 | OLED redraws | Wake the panel, edit amplitude while viewing shape, press MODE then VALUE, let J6 power down and wake it again. | The I²C target sees one frame on each wake and each visible change. Editing a hidden row or pressing MODE before release sends no frame. |
@@ -73,4 +76,4 @@ The indicator test attaches a capture peripheral to SPI2, checks every byte of e
 
 On the boards, measure TIM6/DMA dual-DAC playback, TIM7 timing on B in XY drift, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
 
-All 30 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.
+All 33 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.

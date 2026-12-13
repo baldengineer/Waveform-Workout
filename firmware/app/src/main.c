@@ -39,14 +39,15 @@ struct reply {
 
 enum panel_action {
 	MODE_PRESS, MODE_RELEASE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS,
-	SET_LED_TIMEOUT, SET_BOARD_ID, RAINBOW
+	SET_LED_TIMEOUT, SET_BOARD_ID, RAINBOW, TUNE, GET_LESSON
 };
 struct panel_event {
 	enum panel_action action;
 	uint8_t field;
-	uint8_t value;
+	uint16_t value;
 	int64_t time_ms;
 	struct reply *reply;
+	struct lesson *snapshot;
 };
 K_MSGQ_DEFINE(events, sizeof(struct panel_event), 8, 4);
 static atomic_t accepting_edits;
@@ -74,6 +75,18 @@ int trainer_set(enum mode field, uint8_t value)
 	return submit_edit((struct panel_event){
 		.action = field == MODE_COUNT ? SET_MODE : SET_VALUE, .field = field, .value = value,
 	});
+}
+
+int trainer_tune(enum mode field, uint16_t requested, struct lesson *snapshot)
+{
+	return submit_edit((struct panel_event){
+		.action = TUNE, .field = field, .value = requested, .snapshot = snapshot,
+	});
+}
+
+int trainer_get_lesson(struct lesson *lesson)
+{
+	return submit_edit((struct panel_event){ .action = GET_LESSON, .snapshot = lesson });
 }
 
 int trainer_set_oled_address(uint8_t address)
@@ -135,7 +148,7 @@ static int display(const struct lesson *lesson)
 	if (lesson) {
 		frame[lesson_mode_pixel(lesson)].g = 4;
 		struct led_rgb *value = &frame[lesson_value_pixel(lesson)];
-		if (lesson_is_xy_drift(lesson)) {
+		if (lesson_blue_value(lesson)) {
 			value->b = 4;
 		} else {
 			value->g = 4;
@@ -303,6 +316,11 @@ static int run_trainer(void)
 		if (!received) {
 			continue;
 		}
+		if (event.action == GET_LESSON) {
+			*event.snapshot = lesson;
+			finish_event(&event, 0);
+			continue;
+		}
 		if (event.action == RAINBOW) {
 			finish_event(&event, control_rainbow(&state, event.value, &lesson));
 			continue;
@@ -339,11 +357,23 @@ static int run_trainer(void)
 			case MODE_RELEASE: lesson_next_mode(&next); break;
 			case NEXT_VALUE: lesson_next_value(&next); break;
 			case SET_MODE: next.mode = event.value; break;
-			case SET_VALUE: next.value[event.field] = event.value; break;
+			case SET_VALUE:
+				next.value[event.field] = event.value;
+				if (event.field == FREQ) {
+					lesson_tune(&next, FREQ, 0);
+				}
+				break;
+			case TUNE:
+				if (!lesson_tune(&next, event.field, event.value)) {
+					finish_event(&event, -EINVAL);
+					continue;
+				}
+				break;
 			case SET_OLED_ADDRESS: next_panel.oled_address = event.value; break;
 			case SET_LED_TIMEOUT: next_panel.led_timeout_s = event.value; break;
 			case SET_BOARD_ID: next_panel.board_id = event.value; break;
 			case MODE_PRESS:
+			case GET_LESSON:
 			case RAINBOW: break; /* Handled above. */
 			}
 			if (!outputs_running || lesson_output_changed(&lesson, &next)) {
@@ -352,9 +382,13 @@ static int run_trainer(void)
 			}
 			if (!rc) {
 				lesson = next;
-				rc = preset_save(&lesson, &next_panel);
-				if (!rc) {
-					panel = next_panel;
+				if (event.action == TUNE) {
+					*event.snapshot = lesson;
+				} else {
+					rc = preset_save(&lesson, &next_panel);
+					if (!rc) {
+						panel = next_panel;
+					}
 				}
 			}
 		}

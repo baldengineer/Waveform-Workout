@@ -9,8 +9,12 @@
 enum mode { SHAPE, AMP, FREQ, DC, XY, TRIG, MODE_COUNT };
 enum { VALUE_COUNT = 3, XY_DRIFT = VALUE_COUNT };
 enum {
+	WAVE_TIMER_HZ = 24000000,
 	DAC_MAX_RATE = 1000000,
 	MONO_SAMPLES = 1000,
+	FREQ_MAX_HZ = 10000,
+	DRIFT_MIN_MILLIHZ = 50,
+	DRIFT_MAX_MILLIHZ = 20000,
 	XY_SAMPLES = MONO_SAMPLES / 2,
 	XY_BASE_HZ = 1000,
 	/* B takes 23,976 timer ticks per cycle, 24 fewer than A at 24 MHz. */
@@ -20,12 +24,23 @@ enum {
 	RARE_PERIODS = 1000,
 };
 
+/* One circular DMA buffer. Requested units are Hz for mono, mHz for the XY beat. */
+struct tuning {
+	uint16_t requested;
+	uint16_t samples;
+	uint16_t ticks;
+	uint16_t cycles;
+};
+
 struct lesson {
 	enum mode mode;
 	uint8_t value[MODE_COUNT]; /* zero-based front-panel positions */
+	struct tuning freq;
+	struct tuning drift;
 };
 
-#define LESSON_DEFAULT { .mode = SHAPE, .value = { [AMP] = 2, [FREQ] = 1 } }
+#define DRIFT_DEFAULT { .samples = XY_DRIFT_B_SAMPLES, .ticks = XY_DRIFT_B_TICKS, .cycles = 1 }
+#define LESSON_DEFAULT { .mode = SHAPE, .value = { [AMP] = 2, [FREQ] = 1 }, .drift = DRIFT_DEFAULT }
 
 extern const char *const lesson_mode_names[MODE_COUNT];
 extern const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1];
@@ -37,7 +52,7 @@ union dac_table {
 	uint32_t samples[XY_SAMPLES];
 	struct {
 		uint16_t a[XY_SAMPLES];
-		uint16_t b[XY_DRIFT_B_SAMPLES];
+		uint16_t b[XY_SAMPLES];
 	} drift;
 };
 
@@ -46,15 +61,23 @@ static inline bool lesson_is_xy_drift(const struct lesson *lesson)
 	return lesson->mode == XY && lesson->value[XY] == XY_DRIFT;
 }
 
+static inline bool lesson_blue_value(const struct lesson *lesson)
+{
+	return lesson_is_xy_drift(lesson) || (lesson->mode == FREQ && lesson->freq.requested);
+}
+
 void lesson_next_mode(struct lesson *lesson);
 unsigned int lesson_value_count(enum mode mode);
 void lesson_next_value(struct lesson *lesson);
+/* Zero restores the preset. Only FREQ and XY have temporary tuning. */
+bool lesson_tune(struct lesson *lesson, enum mode field, unsigned int requested);
+unsigned int lesson_nominal_millihz(const struct tuning *tuning);
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next);
 unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);
 /* In drift mode these describe A. B has its own timer and cycle length. */
 unsigned int lesson_cycle_samples(const struct lesson *lesson);
-unsigned int lesson_sample_rate(const struct lesson *lesson);
+unsigned int lesson_sample_ticks(const struct lesson *lesson);
 /* Return the packed phase-zero pair for priming.
  * DMA plays phases 1 through N-1, then 0. DC needs no DMA table.
  */

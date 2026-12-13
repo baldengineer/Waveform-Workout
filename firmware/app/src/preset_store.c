@@ -104,6 +104,7 @@ int preset_load(struct lesson *lesson, struct panel_settings *panel)
 	if (slot < 0) {
 		return slot;
 	}
+	*lesson = (struct lesson)LESSON_DEFAULT;
 	lesson->mode = record.mode & ~OLED_LOW_FLAG;
 	panel->oled_address = record.mode & OLED_LOW_FLAG ? OLED_ADDRESS_LOW : OLED_ADDRESS_DEFAULT;
 	panel->led_timeout_s = record.led_timeout_s;

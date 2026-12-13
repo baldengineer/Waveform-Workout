@@ -52,6 +52,19 @@ class Shell:
 
 
 class TrainerTest(unittest.TestCase):
+    def test_explicit_frequency_preset_clears_override_even_if_already_saved(self):
+        saved = "\n".join(f"{k} {v}" for k, v in SAVED.items())
+        override = saved + "\nfreq_hz 1234 (nominal 1234.060 Hz, temporary)"
+        self.assertEqual(trainer.parse_snapshot(override), SAVED)
+        send = MagicMock(side_effect=[override, "Saved freq 100Hz", saved])
+        self.assertEqual(trainer.apply_settings(send, {"freq": "100Hz"}), ["Saved freq 100Hz"])
+        self.assertEqual(send.call_args_list[1].args, ("trainer settings set freq 100Hz",))
+        send.side_effect = [override, "Saved freq 100Hz", override]
+        with self.assertRaisesRegex(RuntimeError, "Temporary frequency"):
+            trainer.apply_settings(send, {"freq": "100Hz"})
+        send.side_effect = [override, "Saved mode amp", override.replace("mode freq", "mode amp")]
+        self.assertEqual(trainer.apply_settings(send, {"mode": "amp"}), ["Saved mode amp"])
+
     def test_snapshot_write_verify_and_restore(self):
         cdc = Shell()
         dut = trainer.Trainer(cdc, "ABC123")

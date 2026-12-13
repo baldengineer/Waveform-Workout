@@ -5,6 +5,7 @@
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/printk.h>
 
 #define PANEL DT_CHOSEN(zephyr_display)
 #define ALT_PANEL DT_NODELABEL(trainer_oled_alt)
@@ -16,6 +17,7 @@ static bool available;
 static uint8_t font_height;
 static uint8_t shown_mode;
 static uint8_t shown_value;
+static uint16_t shown_tuning;
 
 void oled_wake(uint8_t address)
 {
@@ -66,8 +68,10 @@ void oled_show(const struct lesson *lesson)
 	}
 	enum mode mode = lesson->mode;
 	uint8_t value = lesson->value[mode];
+	unsigned int tuning = mode == FREQ ? lesson->freq.requested :
+			      lesson_is_xy_drift(lesson) ? lesson->drift.requested : 0;
 	/* Finalizing sends the entire framebuffer, even for edits to hidden rows. */
-	if (mode == shown_mode && value == shown_value) {
+	if (mode == shown_mode && value == shown_value && tuning == shown_tuning) {
 		return;
 	}
 	int height = cfb_get_display_parameter(panel, CFB_DISPLAY_HEIGHT);
@@ -79,11 +83,24 @@ void oled_show(const struct lesson *lesson)
 					   start.y};
 		cfb_draw_line(panel, &start, &end);
 	}
-	cfb_draw_text(panel, lesson_value_names[mode][value], 0, height - font_height);
+	const char *label = lesson_value_names[mode][value];
+	char text[16];
+	if (tuning) {
+		if (mode == FREQ) {
+			unsigned int rate = lesson_nominal_millihz(&lesson->freq);
+			snprintk(text, sizeof(text), "%u.%03u Hz", rate / 1000, rate % 1000);
+		} else {
+			unsigned int beat = lesson_nominal_millihz(&lesson->drift) - XY_BASE_HZ * 1000;
+			snprintk(text, sizeof(text), "+%u.%03u Hz", beat / 1000, beat % 1000);
+		}
+		label = text;
+	}
+	cfb_draw_text(panel, label, 0, height - font_height);
 	if (cfb_framebuffer_finalize(panel)) {
 		oled_sleep();
 		return;
 	}
 	shown_mode = mode;
 	shown_value = value;
+	shown_tuning = tuning;
 }

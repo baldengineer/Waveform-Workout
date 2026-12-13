@@ -51,15 +51,25 @@ def parse_snapshot(reply):
     return saved
 
 
+def frequency_override(reply):
+    """Return the temporary frequency line separately from the EEPROM preset."""
+    for line in reply.splitlines():
+        if line.strip().startswith("freq_hz "):
+            return line.strip()
+    return None
+
+
 def apply_settings(command, changes):
     """Write differences over either shell, select the mode last and verify EEPROM."""
     _validate(changes)
-    current = parse_snapshot(command("trainer settings show"))
+    reply = command("trainer settings show")
+    current = parse_snapshot(reply)
+    clear_override = "freq" in changes and frequency_override(reply) is not None
     expected = {**current, **changes}
     saved = []
     for field in VALUES:
         value = expected[field]
-        if value == current[field]:
+        if value == current[field] and not (field == "freq" and clear_override):
             continue
         reply = command(f"trainer settings set {field} {value}")
         ack = f"Saved {field} {value}"
@@ -68,8 +78,12 @@ def apply_settings(command, changes):
         if ack not in (line.strip() for line in reply.splitlines()):
             raise RuntimeError(f"Trainer did not confirm {field}: {reply}")
         saved.append(ack)
-    if changes and parse_snapshot(command("trainer settings show")) != expected:
-        raise RuntimeError(f"EEPROM readback differs from requested preset {expected}")
+    if changes:
+        reply = command("trainer settings show")
+        if parse_snapshot(reply) != expected:
+            raise RuntimeError(f"EEPROM readback differs from requested preset {expected}")
+        if "freq" in changes and frequency_override(reply):
+            raise RuntimeError("Temporary frequency still overrides the requested preset")
     return saved
 
 

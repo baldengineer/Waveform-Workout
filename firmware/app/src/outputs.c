@@ -13,6 +13,7 @@
 #define DAC_NODE DT_NODELABEL(dac1)
 #define MARKER_TIMER DT_NODELABEL(timers2)
 #define TIMER_HZ DT_PROP(DT_NODELABEL(rcc), clock_frequency)
+BUILD_ASSERT(TIMER_HZ == WAVE_TIMER_HZ);
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1 &&
 	     DT_PROP(DT_NODELABEL(rcc), apb2_prescaler) == 1);
 BUILD_ASSERT(TIMER_HZ % DAC_MAX_RATE == 0 && TIMER_HZ % (100 * MONO_SAMPLES) == 0);
@@ -209,11 +210,11 @@ static int start_analog(const struct lesson *lesson)
 	if (drift) {
 		LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM7);
 		LL_TIM_SetTriggerOutput(TIM7, LL_TIM_TRGO_UPDATE);
-		TIM7->ARR = XY_DRIFT_B_TICKS - 1;
+		TIM7->ARR = lesson->drift.ticks - 1;
 	}
 	DAC1->CR |= DAC_CR_EN1 | DAC_CR_EN2;
 	uint32_t *samples = tables.dac.samples;
-	unsigned int count, rate;
+	unsigned int count, ticks;
 	bool playback = lesson->mode != DC;
 	bool mono = lesson->mode < DC && !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST);
 	uint32_t first;
@@ -223,7 +224,7 @@ static int start_analog(const struct lesson *lesson)
 		static uint32_t filter_samples[ARRAY_SIZE(codes)];
 		samples = filter_samples;
 		count = ARRAY_SIZE(codes);
-		rate = DAC_MAX_RATE;
+		ticks = TIMER_HZ / DAC_MAX_RATE;
 		/* The DMA table starts with phase 1. Phase 0 is primed below. */
 		for (unsigned int i = 0; i < count; ++i) {
 			uint32_t code = codes[(i + 1) % count];
@@ -232,17 +233,17 @@ static int start_analog(const struct lesson *lesson)
 		first = samples[count - 1];
 	} else {
 		count = lesson_cycle_samples(lesson);
-		rate = lesson_sample_rate(lesson);
+		ticks = lesson_sample_ticks(lesson);
 		first = lesson_fill_cycle(lesson, &tables.dac, dac_a.vref_mv);
 	}
-	TIM6->ARR = playback ? TIMER_HZ / rate - 1 : 0;
+	TIM6->ARR = playback ? ticks - 1 : 0;
 	DAC1->SR = DAC_SR_DMAUDR1 | DAC_SR_DMAUDR2;
 	DAC1->DHR12RD = first;
 	if (mono || drift) {
 		/* Separate streams let B wrap independently in drift mode. */
 		const uint16_t *a = drift ? tables.dac.drift.a : tables.dac.mono;
 		const uint16_t *b = drift ? tables.dac.drift.b : tables.dac.mono;
-		int rc = start_dma(&analog, b, drift ? XY_DRIFT_B_SAMPLES : count,
+		int rc = start_dma(&analog, b, drift ? lesson->drift.samples : count,
 				   sizeof(*b), sizeof(uint32_t), &DAC1->DHR12R1);
 		if (!rc) {
 			rc = start_dma(&output_a, a, count, sizeof(*a),

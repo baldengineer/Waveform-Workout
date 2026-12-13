@@ -55,8 +55,36 @@ class RttTest(unittest.TestCase):
         self.assertTrue(self.lines)
         self.assertEqual(set(self.lines), {SHOW})
 
+    def test_temporary_frequency_commands_and_readback(self):
+        saved = self.shell(None, SHOW)
+        override = "freq_hz 1234 (nominal 1234.060 Hz, temporary)"
+        reply = f"{saved}\n{override}"
+        self.send.side_effect = ["low", "high", override, reply, reply, "restored", saved]
+        self.assertEqual(self.cli("FREQ", "1"), "low")
+        self.assertEqual(self.cli("freq", "10000"), "high")
+        self.assertEqual(self.cli("freq", "1234"), override)
+        self.assertEqual(self.cli("freq"), override)
+        self.assertEqual(self.cli("show"), reply)
+        self.assertEqual(self.cli("freq", "PRESET"), "restored")
+        self.assertEqual(self.cli("freq"), "freq 10kHz")
+        self.assertEqual([call.args[1] for call in self.send.call_args_list],
+                         ["freq 1", "freq 10000", "freq 1234", SHOW, SHOW, "freq preset", SHOW])
+
+    def test_xy_drift_passthrough_and_saved_setting(self):
+        override = "drift 0.250 Hz (nominal 0.250 Hz, temporary)"
+        reply = self.shell(None, SHOW) + "\n" + override
+        self.send.side_effect = [override, override, reply, reply, "restored"]
+        self.assertEqual(self.cli("drift", "0.25"), override)
+        self.assertEqual(self.cli("drift"), override)
+        self.assertEqual(self.cli("show"), reply)
+        self.assertEqual(self.cli("xy"), "xy drift")
+        self.assertEqual(self.cli("drift", "preset"), "restored")
+        self.assertEqual([call.args[1] for call in self.send.call_args_list],
+                         ["drift 0.25", "drift", SHOW, SHOW, "drift preset"])
+
     def test_reject_bad_input_before_opening_probe(self):
         for args in [("freq", "123Hz"), ("mode", "xy", "dc"), ("oled_addr", "0x80"),
+                     ("freq", "0"), ("freq", "10001"), ("freq", "-1"), ("freq", "1.5"),
                      ("show", "all"), ("freq", "1kHz\nshow")]:
             with self.subTest(args=args), self.assertRaises((ValueError, SystemExit)):
                 self.cli(*args)
@@ -69,6 +97,10 @@ class RttTest(unittest.TestCase):
                 rtt.main()
         self.assertEqual(result.exception.code, 0)
         self.open.assert_not_called()
+        self.assertIn("freq 1234", out.getvalue())
+        self.assertIn("freq preset", out.getvalue())
+        self.assertIn("drift 0.25", out.getvalue())
+        self.assertIn("drift preset", out.getvalue())
         for field, choices in VALUES.items():
             self.assertIn([field, *choices], [line.split() for line in out.getvalue().splitlines()])
 

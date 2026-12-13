@@ -63,7 +63,7 @@ py scripts\rtt.py freq 10kHz
 py scripts\rtt.py mode freq
 ```
 
-The Python launcher accepts either case for its shortcuts and uses the long-form commands for compatibility with older RTT images. Run `py scripts\rtt.py --help` to list those shortcuts without connecting. Use lowercase for commands passed directly to the firmware, such as `py scripts\rtt.py board_id 1`. The current trainer firmware also handles the [short commands](#saved-settings) directly in any RTT or USB terminal.
+The Python launcher accepts either case for its preset shortcuts and uses the long-form commands for compatibility with older RTT images. Run `py scripts\rtt.py --help` to list those shortcuts without connecting. Use lowercase for commands passed directly to the firmware, such as `py scripts\rtt.py board_id 1`. [Temporary tuning](#temporary-frequency-and-xy-drift) requires a firmware image with the new commands. Try `py scripts\rtt.py freq 1234` or `py scripts\rtt.py drift 0.25` from PowerShell.
 
 The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
 
@@ -130,9 +130,38 @@ trainer settings set xy drift
 trainer settings set mode xy
 ```
 
+## Temporary frequency and XY drift
+
+Use the USB or RTT shell to try new rates without writing EEPROM. Both controls work independently. Each affects its own exercise and leaves the selected row alone. Reset clears both overrides.
+
+| Command | Effect |
+| --- | --- |
+| `freq 1234` | Request 1,234 Hz on both outputs in SHAPE, AMP and FREQ. Enter a whole number from 1 to 10,000 without a suffix. |
+| `freq` | Read the temporary frequency or the saved frequency preset. |
+| `freq preset` | Return to the saved frequency. A named preset such as `freq 1kHz` clears the override and saves that preset. |
+| `drift 0.25` | Request a 0.25 Hz beat in XY drift. Enter 0.05 to 20 Hz with up to three decimal places. |
+| `drift` | Read the XY beat frequency, B minus A. |
+| `drift preset` | Restore the original 1.001 Hz beat. |
+| `show` | List the saved settings followed by any temporary overrides. |
+
+To compare XY speeds, enter these commands one at a time while watching the scope in XY mode. The first two select and save the exercise. The rest adjust the speed for this session.
+
+```text
+xy drift
+mode xy
+drift 0.25
+drift 0.5
+drift 2
+drift preset
+```
+
+A remains at 1 kHz. At `drift 0.25`, B runs at about 1,000.250 Hz and gains one turn in about four seconds. To try the ordinary waveforms again, enter `mode shape`, then `freq 1234`. Shape and amplitude edits retain the temporary frequency. Pressing VALUE while awake on FREQ clears it and advances from the saved preset.
+
+The timer has discrete settings. The shell reports the request and the nominal frequency calculated from the 24 MHz clock. Adjacent requests can produce the same rate. For example, `freq 1234` gives 1,234.060 Hz nominal and `drift 0.5` gives a 0.486 Hz beat. Changing the playback timing briefly restarts the waveform. The OLED shows the nominal rate on FREQ or the positive offset on XY drift. A blue center value LED marks a temporary frequency on FREQ.
+
 ## Saved settings
 
-The trainer restores the active mode, the value of each row, the OLED address, the LED timeout and the board ID from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save.
+The trainer restores the active mode, the value of each row, the OLED address, the LED timeout and the board ID from the STM32's internal data EEPROM. Button and shell edits to these presets save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save.
 
 Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. The trainer reads versions 1–3 with an unassigned board ID and preserves all previously saved settings. The next save upgrades the record to version 4. Missing fields and boards without a valid record use the factory settings below.
 
@@ -257,7 +286,9 @@ The 2,000-byte DAC table holds one cycle of 1,000 shared 16-bit codes or 500 ind
 
 To shorten the pause during preset changes, the trainer calculates a quarter cycle of sine or triangle levels, rounds positive and negative excursions separately and mirrors the codes. A square wave needs only two codes. Fixed-phase XY uses the same sine for both channels, with B shifted by the selected number of quarter cycles. Each DAC latches phase zero first, then circular DMA plays phases 1 through the end of the cycle and wraps through phase zero.
 
-XY drift stores two sine cycles in 1,888 bytes of the same table. Each DMA channel repeats its own cycle without refill interrupts. At a nominal 24 MHz, TIM6 advances A every 48 ticks and [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 54 ticks. A takes 24,000 ticks per cycle and B takes 23,976. In 999 ms, A completes 999 cycles and B completes 1,000. At 1 Vpp, each DAC code change represents less than 8 mV on either channel.
+The factory XY drift preset stores two sine cycles in 1,888 bytes of the same table. Each DMA channel repeats its own cycle without refill interrupts. At a nominal 24 MHz, TIM6 advances A every 48 ticks and [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 54 ticks. A takes 24,000 ticks per cycle and B takes 23,976. In 999 ms, A completes 999 cycles and B completes 1,000. At 1 Vpp, each DAC code change represents less than 8 mV on either channel.
+
+For temporary tuning, the firmware searches timer dividers and table lengths before stopping playback. The shared waveform uses 32 to 1,000 samples in complete quadrants. In XY drift, A keeps its original 500 samples. B can store one to three complete sine cycles in up to 500 samples, with at least 128 samples per cycle on average. This gives finer control of the beat. Some settings have larger voltage steps than the factory preset. Both timers still run without refill interrupts.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
 

@@ -42,6 +42,28 @@ static void print_led_timeout(const struct shell *sh, const char *prefix, uint8_
 	}
 }
 
+static void print_tuning(const struct shell *sh, const struct lesson *live, enum mode field)
+{
+	if (field == FREQ) {
+		if (!live->freq.requested) {
+			shell_print(sh, "freq %s", lesson_value_names[FREQ][live->value[FREQ]]);
+			return;
+		}
+		unsigned int mhz = lesson_nominal_millihz(&live->freq);
+		shell_print(sh, "freq_hz %u (nominal %u.%03u Hz, temporary)",
+			    (unsigned int)live->freq.requested, mhz / 1000, mhz % 1000);
+	} else {
+		unsigned int beat = lesson_nominal_millihz(&live->drift) - XY_BASE_HZ * 1000;
+		unsigned int requested = live->drift.requested;
+		if (requested) {
+			shell_print(sh, "drift %u.%03u Hz (nominal %u.%03u Hz, temporary)",
+				    requested / 1000, requested % 1000, beat / 1000, beat % 1000);
+		} else {
+			shell_print(sh, "drift %u.%03u Hz (preset)", beat / 1000, beat % 1000);
+		}
+	}
+}
+
 static int print_settings(const struct shell *sh, const char *field)
 {
 	struct lesson saved = LESSON_DEFAULT;
@@ -71,6 +93,20 @@ static int print_settings(const struct shell *sh, const char *field)
 		if (!field || strcmp(field, lesson_mode_names[i]) == 0) {
 			shell_print(sh, "%s %s", lesson_mode_names[i],
 				    lesson_value_names[i][saved.value[i]]);
+		}
+	}
+	if (!field) {
+		struct lesson live;
+		rc = trainer_get_lesson(&live);
+		if (rc) {
+			shell_error(sh, "Live settings unavailable (%d)", rc);
+			return rc;
+		}
+		if (live.freq.requested) {
+			print_tuning(sh, &live, FREQ);
+		}
+		if (live.drift.requested) {
+			print_tuning(sh, &live, XY);
 		}
 	}
 	return 0;
@@ -163,6 +199,9 @@ static int set_setting(const struct shell *sh, const char *key, const char *arg,
 	int value = lookup(arg, names, count, ignore_case);
 	if (value < 0) {
 		shell_error(sh, "Valid values for %s:", key);
+		if (field == FREQ && ignore_case) {
+			shell_print(sh, "  1-10000 (temporary Hz) or preset");
+		}
 		for (int i = 0; i < count; ++i) {
 			shell_print(sh, "  %s", names[i]);
 		}
@@ -188,6 +227,59 @@ static int cmd_field(const struct shell *sh, size_t argc, char **argv)
 		return print_settings(sh, argv[0]);
 	}
 	return set_setting(sh, argv[0], argv[1], true);
+}
+
+/* Parse Hz without floating point. Drift accepts up to three decimal places. */
+static unsigned int parse_frequency(const char *arg, enum mode field)
+{
+	unsigned int whole = 0;
+	while (*arg >= '0' && *arg <= '9') {
+		whole = whole * 10 + (*arg++ - '0');
+		if (whole > FREQ_MAX_HZ) {
+			return 0;
+		}
+	}
+	if (field == FREQ) {
+		return *arg ? 0 : whole;
+	}
+	unsigned int beat = whole * 1000;
+	if (*arg == '.' && arg[1]) {
+		++arg;
+		for (unsigned int place = 100; place && *arg >= '0' && *arg <= '9'; place /= 10) {
+			beat += (*arg++ - '0') * place;
+		}
+	}
+	return !*arg && beat >= DRIFT_MIN_MILLIHZ && beat <= DRIFT_MAX_MILLIHZ ? beat : 0;
+}
+
+static int cmd_tune(const struct shell *sh, size_t argc, char **argv)
+{
+	enum mode field = strcmp(argv[0], "freq") == 0 ? FREQ : XY;
+	struct lesson live;
+	int rc;
+	if (argc == 1) {
+		rc = trainer_get_lesson(&live);
+	} else {
+		unsigned int requested = 0;
+		if (strcasecmp(argv[1], "preset") != 0) {
+			requested = parse_frequency(argv[1], field);
+			if (!requested && field == FREQ) {
+				/* Named presets keep their original EEPROM semantics. */
+				return set_setting(sh, "freq", argv[1], true);
+			}
+			if (!requested) {
+				shell_error(sh, "Use drift 0.05-20 Hz (up to 3 decimals) or drift preset");
+				return -EINVAL;
+			}
+		}
+		rc = trainer_tune(field, requested, &live);
+	}
+	if (rc) {
+		shell_error(sh, "Tuning failed (%d)", rc);
+	} else {
+		print_tuning(sh, &live, field);
+	}
+	return rc;
 }
 
 static int cmd_rainbow(const struct shell *sh, size_t argc, char **argv)
@@ -216,11 +308,13 @@ static int cmd_rainbow(const struct shell *sh, size_t argc, char **argv)
 
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware build, console, board ID and Zephyr version.",
 		       cmd_version, 1, 0);
-SHELL_CMD_ARG_REGISTER(show, NULL, "Read all saved settings.", cmd_show, 1, 0);
+SHELL_CMD_ARG_REGISTER(show, NULL, "Read saved settings and temporary tuning.", cmd_show, 1, 0);
 SHELL_CMD_ARG_REGISTER(mode, NULL, "Active row [shape|amp|freq|dc|xy|trig]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(shape, NULL, "Waveform [sine|square|triangle]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(amp, NULL, "Amplitude [200mVpp|500mVpp|1Vpp]", cmd_field, 1, 1);
-SHELL_CMD_ARG_REGISTER(freq, NULL, "Frequency [100Hz|1kHz|10kHz]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(freq, NULL, "Temporary Hz [1-10000|preset] or save [100Hz|1kHz|10kHz]",
+		       cmd_tune, 1, 1);
+SHELL_CMD_ARG_REGISTER(drift, NULL, "Temporary XY beat in Hz [0.05-20|preset]", cmd_tune, 1, 1);
 SHELL_CMD_ARG_REGISTER(dc, NULL, "DC level [250mV|500mV|1V]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(xy, NULL, "XY phase [0deg|90deg|180deg|drift]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", cmd_field, 1, 1);

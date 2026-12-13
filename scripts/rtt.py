@@ -14,15 +14,18 @@ import time
 
 
 if __package__:
-    from .bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot
+    from .bringup.trainer import PROMPT, VALUES, apply_settings, frequency_override, parse_snapshot
 else:  # Direct launch with py scripts/rtt.py
-    from bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot
+    from bringup.trainer import PROMPT, VALUES, apply_settings, frequency_override, parse_snapshot
 
 
 def settings_help():
     lines = [
         "Use show to read all settings, a field to read it, or a field and value to save it.",
-        "For example, freq reads the frequency and freq 10kHz sets it.",
+        "Use freq to read the frequency or freq 10kHz to save a preset.",
+        "Use freq 1234 for temporary tuning (1-10000 Hz) or freq preset to resume the saved preset.",
+        "Use drift to read the XY beat (B minus A) or drift 0.25 to set it temporarily.",
+        "Enter 0.05-20 Hz with up to three decimal places. Use drift preset to reset the beat.",
         "",
     ]
     for field in ("mode", *VALUES["mode"], "oled_addr"):
@@ -49,6 +52,11 @@ def parse_command(line):
         for value in VALUES[field]:
             if value.lower() == args[0].lower():
                 return field, value
+        if field == "freq":
+            arg = args[0].lower()
+            if arg == "preset" or (arg.isdecimal() and 1 <= int(arg) <= 10000):
+                return f"freq {arg}", None
+            raise ValueError("Use freq with 100Hz, 1kHz, 10kHz, a whole number (1-10000) or preset.")
     raise ValueError(f"Use {field} alone or with one of {', '.join(VALUES[field])}.")
 
 
@@ -57,6 +65,8 @@ def execute(sock, name, value):
     if name == "show" or (name in VALUES and value is None):
         reply = send("trainer settings show")
         saved = parse_snapshot(reply)
+        if name == "freq":
+            return frequency_override(reply) or f"freq {saved['freq']}"
         return reply if name == "show" else f"{name} {saved[name]}"
     if name in VALUES:
         confirmations = apply_settings(send, {name: value})

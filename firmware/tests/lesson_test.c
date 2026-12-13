@@ -87,7 +87,7 @@ static void test_analog(unsigned int vref_mv)
 				s.value[FREQ] = f;
 				unsigned int count = lesson_cycle_samples(&s);
 				assert(count == rates[f] / hz[f] && count <= MONO_SAMPLES);
-				assert(lesson_sample_rate(&s) == rates[f]);
+				assert(lesson_sample_ticks(&s) == 24000000 / rates[f]);
 				assert(24000000 % rates[f] == 0 && rates[f] <= DAC_MAX_RATE);
 				memset(&table, 0xff, sizeof(table));
 				uint32_t first = lesson_fill_cycle(&s, &table, vref_mv);
@@ -111,12 +111,12 @@ static void test_analog(unsigned int vref_mv)
 		static const double dc[] = {0.25, 0.50, 1.00};
 		s.mode = DC;
 		s.value[DC] = v;
-		assert(lesson_cycle_samples(&s) == 1 && lesson_sample_rate(&s) == 0);
+		assert(lesson_cycle_samples(&s) == 1 && lesson_sample_ticks(&s) == 0);
 		uint32_t target = expected_code(dc[v], vref_mv);
 		assert(lesson_fill_cycle(&s, NULL, vref_mv) == ((target << 16) | target));
 		s.mode = XY; /* Shape and frequency were left at triangle and 10 kHz. */
 		s.value[XY] = v;
-		assert(lesson_sample_rate(&s) == 500000 && lesson_cycle_samples(&s) == 500);
+		assert(lesson_sample_ticks(&s) == 48 && lesson_cycle_samples(&s) == 500);
 		for (int amp = 0; amp < 3; ++amp) {
 			s.value[AMP] = amp;
 			uint32_t first = lesson_fill_cycle(&s, &table, vref_mv);
@@ -134,11 +134,11 @@ static void test_analog(unsigned int vref_mv)
 
 	s.mode = XY;
 	s.value[XY] = XY_DRIFT;
-	assert(lesson_cycle_samples(&s) == 500 && lesson_sample_rate(&s) == 500000);
+	assert(lesson_cycle_samples(&s) == 500 && lesson_sample_ticks(&s) == 48);
 	assert(XY_DRIFT_B_SAMPLES == 444 && XY_DRIFT_B_TICKS == 54);
 	/* In 999 ms at 24 MHz, A completes 999 cycles and B completes 1,000. */
 	unsigned int beat_ticks = 24000 * 999;
-	assert(999 * XY_SAMPLES * (24000000 / lesson_sample_rate(&s)) == beat_ticks);
+	assert(999 * XY_SAMPLES * lesson_sample_ticks(&s) == beat_ticks);
 	assert(1000 * XY_DRIFT_B_SAMPLES * XY_DRIFT_B_TICKS == beat_ticks);
 	for (int amp = 0; amp < 3; ++amp) {
 		s.value[AMP] = amp;
@@ -149,6 +149,99 @@ static void test_analog(unsigned int vref_mv)
 		check_drift_sine(table.drift.a, XY_SAMPLES, swing[amp], vref_mv);
 		check_drift_sine(table.drift.b, XY_DRIFT_B_SAMPLES, swing[amp], vref_mv);
 	}
+}
+
+static void test_frequency(void)
+{
+	struct lesson s = LESSON_DEFAULT;
+	s.mode = FREQ;
+	assert(!lesson_tune(&s, FREQ, 10001));
+	assert(!lesson_tune(&s, AMP, 100));
+	for (unsigned int hz = 1; hz <= 10000; ++hz) {
+		assert(lesson_tune(&s, FREQ, hz));
+		unsigned int n = lesson_cycle_samples(&s);
+		unsigned int ticks = lesson_sample_ticks(&s);
+		assert(n % 4 == 0 && n >= 32 && n <= MONO_SAMPLES);
+		assert(ticks >= 24 && ticks <= 65535);
+		double actual = 24000000.0 / (n * ticks);
+		assert(fabs(actual - hz) < hz * 0.004);
+		assert(lesson_nominal_millihz(&s.freq) == lround(1000 * actual));
+	}
+	assert(lesson_tune(&s, FREQ, 1234));
+	assert(lesson_nominal_millihz(&s.freq) == 1234060);
+	assert(lesson_blue_value(&s) && lesson_value_pixel(&s) == 1);
+	assert(s.freq.samples == 748 && s.freq.ticks == 26);
+	union dac_table table;
+	for (int shape = 0; shape < 3; ++shape) {
+		s.value[SHAPE] = shape;
+		memset(&table, 0xff, sizeof(table));
+		uint32_t first = lesson_fill_cycle(&s, &table, 3447);
+		assert(first == table.mono[747] * 0x10001u);
+		assert(table.mono[748] == UINT16_MAX);
+		for (int i = 1; i <= 748; ++i) {
+			double angle = 2 * acos(-1) * i / 748;
+			double wave[] = {sin(angle), i % 748 < 374 ? 1 : -1,
+					 2 * asin(sin(angle)) / acos(-1)};
+			int code = expected_code(0.75 + 0.5 * wave[shape], 3447);
+			assert(abs(table.mono[i - 1] - code) <= 1);
+		}
+	}
+	struct lesson saved = s;
+	assert(lesson_tune(&saved, FREQ, 0));
+	assert(lesson_output_changed(&s, &saved));
+	assert(saved.value[FREQ] == 1 && lesson_sample_ticks(&saved) == 24);
+	lesson_next_value(&s);
+	assert(!s.freq.requested && s.value[FREQ] == 2 && lesson_cycle_samples(&s) == 100);
+}
+
+static void test_drift_tuning(void)
+{
+	struct lesson s = LESSON_DEFAULT;
+	assert(lesson_tune(&s, FREQ, 1234));
+	s.mode = XY;
+	struct lesson before = s;
+	assert(!lesson_tune(&s, XY, 49) && !lesson_tune(&s, XY, 20001));
+	assert(lesson_tune(&s, XY, 250));
+	assert(!lesson_output_changed(&before, &s));
+	s.value[XY] = before.value[XY] = XY_DRIFT;
+	assert(lesson_output_changed(&before, &s));
+	assert(lesson_nominal_millihz(&s.drift) == 1000250);
+	struct lesson nearby = s;
+	assert(lesson_tune(&nearby, XY, 251));
+	assert(!lesson_output_changed(&s, &nearby));
+	unsigned int seen = 0;
+	for (unsigned int beat = 50; beat <= 20000; ++beat) {
+		assert(lesson_tune(&s, XY, beat));
+		unsigned int n = s.drift.samples;
+		unsigned int k = s.drift.cycles;
+		assert(lesson_cycle_samples(&s) == 500 && lesson_sample_ticks(&s) == 48);
+		assert(k >= 1 && k <= 3 && n <= XY_SAMPLES && n >= k * 128);
+		assert(s.drift.ticks >= 24);
+		double b = 24000000.0 * k / (n * s.drift.ticks);
+		assert(b > 1000 && fabs((b - 1000) * 1000 - beat) < 86);
+		assert(lesson_nominal_millihz(&s.drift) == lround(1000 * b));
+		if (seen & (1u << k)) {
+			continue;
+		}
+		seen |= 1u << k;
+		union dac_table table;
+		memset(&table, 0xff, sizeof(table));
+		uint32_t first = lesson_fill_cycle(&s, &table, 3447);
+		assert(first == expected_code(0.75, 3447) * 0x10001u);
+		check_drift_sine(table.drift.a, XY_SAMPLES, 1.0, 3447);
+		for (unsigned int i = 0; i < n; ++i) {
+			double angle = 2 * acos(-1) * k * (i + 1) / n;
+			int code = expected_code(0.75 + 0.5 * sin(angle), 3447);
+			assert(abs(table.drift.b[i] - code) <= 1);
+		}
+		assert(n == XY_SAMPLES || table.drift.b[n] == UINT16_MAX);
+	}
+	assert(seen == 0x0e);
+	assert(lesson_tune(&s, XY, 0));
+	assert(!lesson_output_changed(&before, &s));
+	assert(s.drift.samples == 444 && s.drift.ticks == 54 && s.drift.cycles == 1);
+	s.mode = AMP;
+	assert(lesson_sample_ticks(&s) == 26 && lesson_cycle_samples(&s) == 748);
 }
 
 static void test_triggers(void)
@@ -176,7 +269,9 @@ int main(void)
 	test_analog(3000);
 	test_analog(3447);
 	test_analog(3600);
+	test_frequency();
+	test_drift_tuning();
 	test_triggers();
-	puts("Front panel, analog presets, XY phase and drift, and trigger sequences passed.");
+	puts("Panel, presets, variable frequency, XY phase and drift, and triggers passed.");
 	return 0;
 }

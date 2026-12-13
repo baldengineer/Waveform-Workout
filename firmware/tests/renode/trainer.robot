@@ -168,6 +168,45 @@ XY Drift Is Saved And Cycles Back To Fixed Phase
     Press Key    12    xy 0deg
     Reset Trainer    xy 0deg
 
+Temporary Beat Frequency Only Restarts XY Drift Playback
+    Create Trainer
+    Boot Trainer    shape sine
+    ${quarter}=    Set Variable    drift 0.250 Hz (nominal 0.250 Hz, temporary)
+    Write Line To Uart    drift 0.25
+    Wait For Line On Uart    ${quarter}
+    Write Line To Uart    drift preset
+    Wait For Line On Uart    drift 1.001 Hz (preset)
+    Check Test Counter    test_playback_requests    1
+    Write Line To Uart    xy drift
+    Wait For Line On Uart    Saved xy drift
+    Write Line To Uart    mode xy
+    Wait For Line On Uart    Saved mode xy
+    Check Test Counter    test_playback_requests    2
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Write Line To Uart    drift 0.25
+    Wait For Line On Uart    ${quarter}
+    FOR    ${invalid}    IN    0.049    20.001    1.2345    1Hz
+        Write Line To Uart    drift ${invalid}
+        Wait For Line On Uart    Use drift
+    END
+    Write Line To Uart    drift
+    Wait For Line On Uart    ${quarter}
+    Check Test Counter    test_playback_requests    3
+    # A nearby request maps to the same timer and table, preserving phase.
+    Write Line To Uart    drift 0.251
+    Wait For Line On Uart    drift 0.251 Hz (nominal 0.250 Hz, temporary)
+    Check Test Counter    test_playback_requests    3
+    Write Line To Uart    drift preset
+    Wait For Line On Uart    drift 1.001 Hz (preset)
+    Check Test Counter    test_playback_requests    4
+    Write Line To Uart    drift 0.25
+    Wait For Line On Uart    ${quarter}
+    ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Should Be Equal    ${after}    ${before}
+    Reset Trainer    xy drift
+    Write Line To Uart    drift
+    Wait For Line On Uart    drift 1.001 Hz (preset)
+
 Uncommitted Newest Preset Falls Back To Previous Save
     Create Trainer
     Boot Trainer    shape sine
@@ -365,6 +404,70 @@ Native Shell Shortcuts Share The Saved Trainer Preset
     Wait For Line On Uart    mode xy
     Wait For Line On Uart    shape square
     Wait For Line On Uart    trig missing
+
+Numeric Frequency Reports Timer Rounding Without Writing EEPROM
+    Create Trainer
+    Boot Trainer    shape sine
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    FOR    ${hz}    ${nominal}    IN    1    1.000    10000    10000.000    1234    1234.060
+        Write Line To Uart    freq ${hz}
+        Wait For Line On Uart    freq_hz ${hz} (nominal ${nominal} Hz, temporary)
+    END
+    FOR    ${invalid}    IN    0    10001    -1    +1    1.5    0x10    4294967297
+        Write Line To Uart    freq ${invalid}
+        Wait For Line On Uart    Valid values for freq
+    END
+    Write Line To Uart    freq
+    Wait For Line On Uart    freq_hz 1234 (nominal 1234.060 Hz, temporary)
+    Write Line To Uart    trainer settings show
+    Wait For Line On Uart    freq 1kHz
+    Wait For Line On Uart    freq_hz 1234 (nominal 1234.060 Hz, temporary)
+    Check Test Counter    test_playback_requests    4
+    Write Line To Uart    freq preset
+    Wait For Line On Uart    ^freq 1kHz$    treatAsRegex=true
+    Check Test Counter    test_playback_requests    5
+    ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Should Be Equal    ${after}    ${before}
+
+Frequency Overrides Survive Waveform Edits Until Preset Selection Or Reset
+    Create Trainer With Pixels
+    Boot Trainer    shape sine
+    Write Line To Uart    mode xy
+    Wait For Line On Uart    Saved mode xy
+    Write Line To Uart    freq 4321
+    Wait For Line On Uart    freq_hz 4321
+    Check Test Counter    test_playback_requests    2
+    Write Line To Uart    mode shape
+    Wait For Line On Uart    Saved mode shape
+    Write Line To Uart    shape square
+    Wait For Line On Uart    Saved shape square
+    Write Line To Uart    amp 500mVpp
+    Wait For Line On Uart    Saved amp 500mVpp
+    Write Line To Uart    freq
+    Wait For Line On Uart    freq_hz 4321
+    # Explicitly reselecting the saved preset also clears the override.
+    Write Line To Uart    trainer settings set freq 1kHz
+    Wait For Line On Uart    Saved freq 1kHz
+    Check Test Counter    test_playback_requests    6
+    Write Line To Uart    freq
+    Wait For Line On Uart    ^freq 1kHz$    treatAsRegex=true
+    Write Line To Uart    mode freq
+    Wait For Line On Uart    Saved mode freq
+    Write Line To Uart    freq 4321
+    Wait For Line On Uart    freq_hz 4321
+    Tap Key    12
+    # The FREQ row stays green and the center value LED is blue.
+    ${frame}=    Execute Command    sysbus.spi2.pixels LastFrame
+    Should Be Equal    ${frame.strip()[24:48]}    444444444444444444444644
+    Should Be Equal    ${frame.strip()[144:168]}    444446444444444444444444
+    Press Key    12    freq 10kHz
+    Write Line To Uart    freq
+    Wait For Line On Uart    ^freq 10kHz$    treatAsRegex=true
+    Write Line To Uart    freq 4321
+    Wait For Line On Uart    freq_hz 4321
+    Reset Trainer    freq 10kHz
+    Write Line To Uart    freq
+    Wait For Line On Uart    ^freq 10kHz$    treatAsRegex=true
 
 Missing OLED Releases J6 And Allows Panel Edits
     Create Trainer
