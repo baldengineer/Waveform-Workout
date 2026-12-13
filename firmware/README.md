@@ -67,6 +67,20 @@ The Python launcher accepts either case for its preset shortcuts and uses the lo
 
 The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
 
+### RTT sleep and reconnect
+
+The RTT shell checks for input every 10 ms. After one second without input, the firmware stops that timer and arms EXTI13 on PA13 (SWDIO). The first falling edge disables the interrupt and restarts polling. PA13 stays in its SWD alternate function. Waveform playback continues on the hardware timers and DMA.
+
+An open RTT client or debugger can keep generating SWD traffic even when nobody is typing. To check idle behavior, close all other probe clients and run these commands from the project root in PowerShell.
+
+```powershell
+py scripts\rtt.py rtt_status
+Start-Sleep -Seconds 5
+py scripts\rtt.py rtt_status
+```
+
+Expect one more `SWDIO wakes` on the second call and at least four seconds of `last idle`. The latter measures how long the receive timer was stopped before the most recent SWDIO edge. `idle polls` counts receive timer expirations across all stopped intervals since boot. It should stay at zero. Other events, including the D12 heartbeat, can still wake the CPU. A nonzero `EXTI error` means the firmware kept normal polling enabled because it could not arm the interrupt.
+
 ## USB serial shell
 
 The trainer and filter diagnostic include Zephyr's interactive shell over native USB CDC ACM. After flashing, power the board through SW1 and JP1 and connect a USB data cable. Open the new serial port in a terminal such as PuTTY, with 115200 baud, 8 data bits, no parity, one stop bit, and hardware flow control off. CDC ACM does not use the baud rate to time USB transfers. Press Enter to display the `trainer:~$` prompt.

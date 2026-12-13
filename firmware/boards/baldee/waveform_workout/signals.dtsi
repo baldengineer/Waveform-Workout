@@ -52,6 +52,8 @@
 		a-digital-gpios = <&gpiob 13 GPIO_ACTIVE_HIGH>;
 		b-digital-gpios = <&gpioa 1 GPIO_ACTIVE_HIGH>;
 		vbus-present-gpios = <&gpioa 15 GPIO_ACTIVE_LOW>;
+		/* EXTI tap only. PA13 stays in its SWD alternate function. */
+		swdio-gpios = <&gpioa 13 GPIO_ACTIVE_HIGH>;
 
 		io-channels = <&dac1 2>, <&dac1 1>;
 		io-channel-names = "dac-a", "dac-b";
