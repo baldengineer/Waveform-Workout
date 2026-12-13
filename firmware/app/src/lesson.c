@@ -64,7 +64,7 @@ static const int scale_uv[] = {10, 25, 50};
 unsigned int lesson_cycle_samples(const struct lesson *lesson)
 {
 	if (lesson->mode == XY) {
-		return lesson_is_xy_drift(lesson) ? XY_DRIFT_CYCLE_SAMPLES : XY_SAMPLES;
+		return XY_SAMPLES;
 	}
 	if (lesson->mode == DC) {
 		return 1;
@@ -152,7 +152,14 @@ uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, 
 
 	unsigned int count = lesson_cycle_samples(lesson);
 	uint8_t shape = lesson->mode == XY ? 0 : lesson->value[SHAPE];
-	fill_wave(table->mono, count, shape, scale_uv[lesson->value[AMP]], vref_mv);
+	int scale = scale_uv[lesson->value[AMP]];
+	if (lesson_is_xy_drift(lesson)) {
+		fill_wave(table->drift.a, XY_SAMPLES, 0, scale, vref_mv);
+		fill_wave(table->drift.b, XY_DRIFT_B_SAMPLES, 0, scale, vref_mv);
+		return ((uint32_t)table->drift.a[XY_SAMPLES - 1] << 16) |
+		       table->drift.b[XY_DRIFT_B_SAMPLES - 1];
+	}
+	fill_wave(table->mono, count, shape, scale, vref_mv);
 	if (lesson->mode != XY) {
 		uint32_t code = table->mono[count - 1];
 		return (code << 16) | code;
@@ -172,56 +179,6 @@ uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, 
 		}
 	}
 	return table->samples[count - 1];
-}
-
-void xy_drift_init(struct xy_drift *drift, const struct lesson *lesson, unsigned int vref_mv)
-{
-	fill_wave(drift->sine, DRIFT_SINE_SAMPLES, 0, scale_uv[lesson->value[AMP]], vref_mv);
-	drift->phase_a = DRIFT_SINE_SAMPLES - 1;
-	drift->phase_b = DRIFT_SINE_SAMPLES - 1;
-	drift->fraction_b = 0;
-}
-
-static unsigned int advance_sine(unsigned int phase, unsigned int steps)
-{
-	phase += steps;
-	return phase >= DRIFT_SINE_SAMPLES ? phase - DRIFT_SINE_SAMPLES : phase;
-}
-
-void xy_drift_fill(struct xy_drift *drift, uint32_t *samples, size_t count)
-{
-	enum {
-		STEPS_PER_TICK = DRIFT_SINE_SAMPLES / XY_DRIFT_CYCLE_SAMPLES,
-		WEIGHT_BITS = 10,
-		WEIGHT_SCALE = 1 << WEIGHT_BITS,
-		FRACTION_TO_WEIGHT = (WEIGHT_SCALE * WEIGHT_SCALE + XY_BASE_HZ / 2) / XY_BASE_HZ,
-	};
-	unsigned int a = drift->phase_a;
-	unsigned int b = drift->phase_b;
-	unsigned int fraction = drift->fraction_b;
-
-	for (size_t i = 0; i < count; ++i) {
-		unsigned int next_b = advance_sine(b, 1);
-		/* Convert the exact phase fraction to a binary interpolation weight. */
-		int weight = (fraction * FRACTION_TO_WEIGHT + WEIGHT_SCALE / 2) >> WEIGHT_BITS;
-		/* A 12-bit code times a 10-bit weight fits in signed 32 bits. */
-		int base = drift->sine[b];
-		int delta = drift->sine[next_b] - base;
-		int code_b = (base * WEIGHT_SCALE + delta * weight + WEIGHT_SCALE / 2) >>
-			     WEIGHT_BITS;
-		samples[i] = ((uint32_t)drift->sine[a] << 16) | code_b;
-		a = advance_sine(a, STEPS_PER_TICK);
-		b = advance_sine(b, STEPS_PER_TICK);
-		/* B advances 1001/1000 as far as A per tick. */
-		fraction += STEPS_PER_TICK;
-		if (fraction >= XY_BASE_HZ) {
-			fraction -= XY_BASE_HZ;
-			b = advance_sine(b, 1);
-		}
-	}
-	drift->phase_a = a;
-	drift->phase_b = b;
-	drift->fraction_b = fraction;
 }
 
 unsigned int trigger_sequence(uint8_t value, uint8_t *pulse_us, uint8_t *marker_us)

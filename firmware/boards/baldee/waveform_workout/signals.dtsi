@@ -95,7 +95,7 @@ zephyr_i2c: &i2c1 {
 	pinctrl-0 = <&dac_out1_pa4 &dac_out2_pa5>;
 	pinctrl-names = "default";
 	/* DAC1 can load both outputs or just B. DAC2 uses DMA1 channel 4
-	 * for A when both read the same table (RM0376 table 51).
+	 * for A in mono and XY drift playback (RM0376 table 51).
 	 */
 	dmas = <&dma1 2 9 (STM32_DMA_PERIPH_TX | STM32_DMA_32BITS |
 			   STM32_DMA_MODE_CYCLIC | STM32_DMA_PRIORITY_HIGH)>,
@@ -140,8 +140,12 @@ zephyr_i2c: &i2c1 {
 	};
 };
 
-/* TIM6 drives both DACs via TRGO when the waveform engine is running. */
+/* Both DACs use TIM6 TRGO except in XY drift, where B uses TIM7 TRGO. */
 &timers6 {
+	status = "okay";
+};
+
+&timers7 {
 	status = "okay";
 };
 

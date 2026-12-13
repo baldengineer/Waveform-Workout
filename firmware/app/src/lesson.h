@@ -12,9 +12,10 @@ enum {
 	DAC_MAX_RATE = 1000000,
 	MONO_SAMPLES = 1000,
 	XY_SAMPLES = MONO_SAMPLES / 2,
-	DRIFT_SINE_SAMPLES = 48,
-	XY_DRIFT_CYCLE_SAMPLES = DRIFT_SINE_SAMPLES / 2,
 	XY_BASE_HZ = 1000,
+	/* B takes 23,976 timer ticks per cycle, 24 fewer than A at 24 MHz. */
+	XY_DRIFT_B_SAMPLES = 444,
+	XY_DRIFT_B_TICKS = 54,
 	TRIGGER_PERIOD_US = 100,
 	RARE_PERIODS = 1000,
 };
@@ -31,16 +32,13 @@ extern const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1];
 /* Wire indices in printed panel order, from SHAPE through VAL 3. */
 extern const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT];
 
-struct xy_drift {
-	uint16_t sine[DRIFT_SINE_SAMPLES];
-	unsigned int phase_a;
-	unsigned int phase_b;
-	unsigned int fraction_b;
-};
-
 union dac_table {
 	uint16_t mono[MONO_SAMPLES];
 	uint32_t samples[XY_SAMPLES];
+	struct {
+		uint16_t a[XY_SAMPLES];
+		uint16_t b[XY_DRIFT_B_SAMPLES];
+	} drift;
 };
 
 static inline bool lesson_is_xy_drift(const struct lesson *lesson)
@@ -54,14 +52,13 @@ void lesson_next_value(struct lesson *lesson);
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next);
 unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);
+/* In drift mode these describe A. B has its own timer and cycle length. */
 unsigned int lesson_cycle_samples(const struct lesson *lesson);
 unsigned int lesson_sample_rate(const struct lesson *lesson);
-/* Static analog presets only. Return the packed phase-zero pair for priming.
+/* Return the packed phase-zero pair for priming.
  * DMA plays phases 1 through N-1, then 0. DC needs no DMA table.
  */
 uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, unsigned int vref_mv);
-void xy_drift_init(struct xy_drift *drift, const struct lesson *lesson, unsigned int vref_mv);
-void xy_drift_fill(struct xy_drift *drift, uint32_t *samples, size_t count);
 unsigned int trigger_sequence(uint8_t value, uint8_t *pulse_us, uint8_t *marker_us);
 
 #endif

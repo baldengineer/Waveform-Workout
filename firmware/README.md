@@ -123,7 +123,7 @@ Between events the CPU enters ordinary Sleep while the active waveform timer and
 
 For a quick two-channel check, select XY and set its value to 90 degrees. In XY display with equal scales and centered traces, expect a circle. In normal time display, B leads A by 250 µs. XY uses the saved amplitude. TRIG runs at logic level and uses B to mark the exercise on A.
 
-For a moving Lissajous figure, select `drift` after 180 degrees. The center value LED lights blue and the optional OLED shows `drift`. A outputs a 1,000 Hz sine and B outputs a 1,001 Hz sine, so the relative phase makes one full turn per second. With both scope channels centered and set to equal scales in XY display, the trace cycles through lines, ellipses, and circles. The USB shell commands below select the same preset.
+For a moving Lissajous figure, select `drift` after 180 degrees. The center value LED lights blue and the optional OLED shows `drift`. A outputs a 1,000 Hz sine and B outputs approximately 1,001 Hz. The relative phase makes one full turn in about a second. With both scope channels centered and set to equal scales in XY display, the trace cycles through lines, ellipses, and circles. The USB shell commands below select the same preset.
 
 ```text
 trainer settings set xy drift
@@ -238,11 +238,11 @@ For a board-only check, build the Zephyr sample `deps/zephyr/samples/basic/blink
 
 ## Firmware structure and host check
 
-`app/src/lesson.c` defines the presets, physical pixel order, packed DAC samples and trigger sequences. `usb_console.c` initializes USB CDC ACM and monitors cable power and VDD independently of the trainer loop; Zephyr's serial shell handles terminal input and output. `outputs.c` drives both DACs from TIM6 using circular DMA. In TRIG, TIM2 starts TIM21 over ITR0. Two internal TIM2 compares load the next A and B pulse widths through DMA halfway through each 100 µs period. The trigger tables store one byte per width. DMA expands each byte into a 16-bit timer compare value, which the timers latch at rollover. SPI2 uses separate DMA channels for the front-panel pixels. [STM32L0x2 reference manual, tables 51 and 95](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
+`app/src/lesson.c` defines the presets, physical pixel order, packed DAC samples and trigger sequences. `usb_console.c` initializes USB CDC ACM and monitors cable power and VDD independently of the trainer loop; Zephyr's serial shell handles terminal input and output. `outputs.c` uses circular DMA for waveform playback. TIM6 clocks both DACs except in XY drift, where TIM7 clocks B. In TRIG, TIM2 starts TIM21 over ITR0. Two internal TIM2 compares load the next A and B pulse widths through DMA halfway through each 100 µs period. The trigger tables store one byte per width. DMA expands each byte into a 16-bit timer compare value, which the timers latch at rollover. SPI2 uses separate DMA channels for the front-panel pixels. [STM32L0x2 reference manual, tables 51 and 95](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
 
 ### DAC update rates
 
-The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm32l072cb.pdf#page=109) specifies a maximum of 1 MS/s for small DAC steps. Larger transitions take longer to settle. TIM6 clocks both channels at the same instant. At 1 MS/s the 24 MHz timer counts 24 ticks per update.
+The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm32l072cb.pdf#page=109) specifies a maximum of 1 MS/s for small DAC steps. Larger transitions take longer to settle. At 1 MS/s the 24 MHz timer counts 24 ticks per update.
 
 | Preset | Samples per cycle | Updates per channel |
 | --- | ---: | ---: |
@@ -250,12 +250,14 @@ The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm
 | 1 kHz sine, square or triangle | 1,000 | 1 MS/s |
 | 10 kHz sine, square or triangle | 100 | 1 MS/s |
 | 1 kHz XY at 0°, 90° or 180° | 500 | 500 kS/s |
+| XY drift, A | 500 | 500 kS/s |
+| XY drift, B | 444 | 444.44 kS/s |
 
 The 2,000-byte DAC table holds one cycle of 1,000 shared 16-bit codes or 500 independent A/B pairs. For matching waveforms, DMA1 channels 2 and 4 read the same table and write separate DAC registers. A 1 Vpp, 1 kHz triangle advances about 2 mV per microsecond. At 100 Hz, a full cycle at 1 MS/s would require 20,000 bytes just for the shared table.
 
-To shorten the pause during preset changes, the trainer calculates a quarter cycle of sine or triangle levels, rounds positive and negative excursions separately and mirrors the codes. A square wave needs only two codes. Fixed-phase XY uses the same sine for both channels, with B shifted by the selected number of quarter cycles. TIM6 latches phase zero first, then circular DMA plays phases 1 through the end of the cycle and wraps through phase zero.
+To shorten the pause during preset changes, the trainer calculates a quarter cycle of sine or triangle levels, rounds positive and negative excursions separately and mirrors the codes. A square wave needs only two codes. Fixed-phase XY uses the same sine for both channels, with B shifted by the selected number of quarter cycles. Each DAC latches phase zero first, then circular DMA plays phases 1 through the end of the cycle and wraps through phase zero.
 
-XY drift uses a shared DAC sample rate of 24 ksample/s and advances B's sine phase slightly faster than A's. Every 10 ms the DMA interrupt refills the half of the buffer that just finished playing. Both phases carry over to the next refill. The 480 pairs use 1,920 bytes. Placing the drift state immediately after those pairs saves 80 bytes of SRAM by reusing the end of the static DAC table.
+XY drift stores two sine cycles in 1,888 bytes of the same table. Each DMA channel repeats its own cycle without refill interrupts. At a nominal 24 MHz, TIM6 advances A every 48 ticks and [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 54 ticks. A takes 24,000 ticks per cycle and B takes 23,976. In 999 ms, A completes 999 cycles and B completes 1,000. At 1 Vpp, each DAC code change represents less than 8 mV on either channel.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
 
@@ -273,7 +275,7 @@ The [Renode test plan](tests/renode/README.md) covers front-panel debounce, indi
 | --- | --- |
 | Diagnostic LED and keys | `led0` drives D12. `sw0` reads MODE and `sw1` reads VALUE. A logical one means pressed. |
 | Nine front-panel pixels | `led-strip` uses SPI2 MOSI on PB15. A 24 MHz internal system clock supplies the 3 MHz SPI bit clock. DMA1 channels 5 and 6 feed SPI2 while leaving channels 2 and 4 available for the DAC. |
-| Analog outputs | `dac_a` selects A on PA5, DAC channel 2. Use `dac_b` for B on PA4, DAC channel 1. The `dual` DMA entry (DMA1 channel 2, request 9) writes B or packed A/B pairs. The `output-a` entry (DMA1 channel 4, request 15) writes A in shared-table playback. TRIG reuses channel 4 for the marker. |
+| Analog outputs | `dac_a` selects A on PA5, DAC channel 2. Use `dac_b` for B on PA4, DAC channel 1. The `dual` DMA entry (DMA1 channel 2, request 9) writes B or packed A/B pairs. The `output-a` entry (DMA1 channel 4, request 15) writes A in shared-table playback and XY drift. TRIG reuses channel 4 for the marker. |
 | Source switches and digital outputs | On `/zephyr,user`, `a-select-gpios` and `b-select-gpios` select analog when asserted. `a-digital-gpios` and `b-digital-gpios` drive the digital paths. For timer output, enable `&pwm_a` (TIM21 CH1) or `&pwm_b` (TIM2 CH2) in an application overlay. |
 | STEMMA QT | `zephyr_i2c` is J6. Enable the `qt_vdd` regulator before the first transaction. The bus uses switched external pull-ups. The OLED build powers J6 for discovery and keeps it on while the panel is in use. |
 | Native USB | `zephyr_udc0` uses HSI48 with clock recovery from USB frames. The application connects CDC ACM to `zephyr,console` and `zephyr,shell-uart`. `vbus-present-gpios` on `/zephyr,user` and the `volt-sensor0` supply-voltage reading gate USB attachment. |

@@ -71,6 +71,6 @@ USB tests drive the board's active-low PA15 VBUS input and supply millivolts thr
 
 The indicator test attaches a capture peripheral to SPI2, checks every byte of each 108-byte GRB frame, and timestamps the completed frames in emulated time. The sleep tests hook Cortex-M wait-for-interrupt entry and exit, check that the SLEEPDEEP bit is clear, and trace the handlers in the running firmware. Both the board and test builds use tickless SysTick with Zephyr system power management disabled. The firmware currently uses ordinary Sleep and has no STOP or Standby transition.
 
-On the boards, measure TIM6/DMA dual-DAC playback, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
+On the boards, measure TIM6/DMA dual-DAC playback, TIM7 timing on B in XY drift, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
 
 All 30 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.

@@ -229,7 +229,7 @@ def drift_screen(traces):
         require(t.dt_s <= 50e-6, 'Insufficient sampling rate for drift')
         edges = rising(t.volts, t.dt_s, .75, 1.)
         require(len(edges) >= 150, 'Need at least 150 cycles for the beat measurement')
-        # Fit all crossings. At 24 ksample/s DAC update times quantize individual edges.
+        # Fit all crossings to reduce the effect of timing quantization on the beat.
         center = (len(edges)-1)/2
         slope = sum((i-center)*t for i,t in enumerate(edges)) / sum(
             (i-center)**2 for i in range(len(edges)))

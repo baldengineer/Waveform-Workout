@@ -55,6 +55,22 @@ static void test_edits_during_playback(void)
 	}
 }
 
+static void check_drift_sine(const uint16_t *samples, unsigned int count, double vpp,
+			     unsigned int vref_mv)
+{
+	/* Phase zero ends each circular table and primes the first conversion. */
+	int previous = samples[count - 1];
+	assert(previous == expected_code(0.75, vref_mv));
+	for (unsigned int i = 0; i < count; ++i) {
+		double angle = 2 * acos(-1) * (i + 1) / count;
+		double volts = 0.75 + vpp * sin(angle) / 2;
+		assert(abs(samples[i] - expected_code(volts, vref_mv)) <= 1);
+		/* Even at 1 Vpp, keep each step below 8 mV including wraparound. */
+		assert(abs(samples[i] - previous) * vref_mv < 8 * 4096);
+		previous = samples[i];
+	}
+}
+
 static void test_analog(unsigned int vref_mv)
 {
 	struct lesson s = LESSON_DEFAULT;
@@ -115,43 +131,23 @@ static void test_analog(unsigned int vref_mv)
 			}
 		}
 	}
-}
 
-static void test_xy_drift(void)
-{
-	struct lesson s = LESSON_DEFAULT;
 	s.mode = XY;
 	s.value[XY] = XY_DRIFT;
-	unsigned int rate = lesson_sample_rate(&s);
-	assert(rate == 24000);
-	const double turn = 2 * acos(-1);
+	assert(lesson_cycle_samples(&s) == 500 && lesson_sample_rate(&s) == 500000);
+	assert(XY_DRIFT_B_SAMPLES == 444 && XY_DRIFT_B_TICKS == 54);
+	/* In 999 ms at 24 MHz, A completes 999 cycles and B completes 1,000. */
+	unsigned int beat_ticks = 24000 * 999;
+	assert(999 * XY_SAMPLES * (24000000 / lesson_sample_rate(&s)) == beat_ticks);
+	assert(1000 * XY_DRIFT_B_SAMPLES * XY_DRIFT_B_TICKS == beat_ticks);
 	for (int amp = 0; amp < 3; ++amp) {
-		static const double peak[] = {0.1, 0.25, 0.5};
 		s.value[AMP] = amp;
-		struct xy_drift drift;
-		xy_drift_init(&drift, &s, 3447);
-
-		uint32_t samples[240], split[240];
-		xy_drift_fill(&drift, samples, 1); /* The DAC's priming sample. */
-		uint32_t first = samples[0];
-		uint32_t center = expected_code(0.75, 3447);
+		memset(&table, 0xff, sizeof(table));
+		uint32_t first = lesson_fill_cycle(&s, &table, vref_mv);
+		uint32_t center = expected_code(0.75, vref_mv);
 		assert(first == ((center << 16) | center));
-		struct xy_drift uneven = drift;
-		for (unsigned int start = 1; start <= rate; start += 240) {
-			xy_drift_fill(&drift, samples, 240);
-			unsigned int n = start % 239;
-			xy_drift_fill(&uneven, split, n);
-			xy_drift_fill(&uneven, split + n, 240 - n);
-			assert(memcmp(samples, split, sizeof(samples)) == 0);
-			for (unsigned int i = 0; i < 240; ++i) {
-				double t = (double)(start + i) / rate;
-				int a = expected_code(0.75 + peak[amp] * sin(turn * 1000 * t), 3447);
-				int b = expected_code(0.75 + peak[amp] * sin(turn * 1001 * t), 3447);
-				assert(abs((int)(samples[i] >> 16) - a) <= 1);
-				assert(abs((int)(samples[i] & 0xffff) - b) <= 2);
-			}
-		}
-		assert(samples[239] == first);
+		check_drift_sine(table.drift.a, XY_SAMPLES, swing[amp], vref_mv);
+		check_drift_sine(table.drift.b, XY_DRIFT_B_SAMPLES, swing[amp], vref_mv);
 	}
 }
 
@@ -180,7 +176,6 @@ int main(void)
 	test_analog(3000);
 	test_analog(3447);
 	test_analog(3600);
-	test_xy_drift();
 	test_triggers();
 	puts("Front panel, analog presets, XY phase and drift, and trigger sequences passed.");
 	return 0;
