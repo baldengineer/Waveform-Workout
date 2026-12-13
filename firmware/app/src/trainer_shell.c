@@ -202,7 +202,7 @@ static int set_setting(const struct shell *sh, const char *key, const char *arg,
 	if (value < 0) {
 		shell_error(sh, "Valid values for %s:", key);
 		if (field == FREQ && ignore_case) {
-			shell_print(sh, "  1-10000 (temporary Hz) or preset");
+			shell_print(sh, "  1-%u (temporary Hz) or preset", (unsigned int)FREQ_MAX_HZ);
 		}
 		for (int i = 0; i < count; ++i) {
 			shell_print(sh, "  %s", names[i]);
@@ -340,7 +340,7 @@ SHELL_CMD_ARG_REGISTER(show, NULL, "Read saved settings and temporary tuning.", 
 SHELL_CMD_ARG_REGISTER(mode, NULL, "Active row [shape|amp|freq|dc|xy|trig]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(shape, NULL, "Waveform [sine|square|triangle]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(amp, NULL, "Amplitude [200mVpp|500mVpp|1Vpp]", cmd_field, 1, 1);
-SHELL_CMD_ARG_REGISTER(freq, NULL, "Temporary Hz [1-10000|preset] or save [100Hz|1kHz|10kHz]",
+SHELL_CMD_ARG_REGISTER(freq, NULL, "Temporary Hz [1-250000|preset] or save [100Hz|1kHz|10kHz]",
 		       cmd_tune, 1, 1);
 SHELL_CMD_ARG_REGISTER(drift, NULL, "Temporary XY beat in Hz [0.05-20|preset]", cmd_tune, 1, 1);
 SHELL_CMD_ARG_REGISTER(dc, NULL, "DC level [250mV|500mV|1V]", cmd_field, 1, 1);

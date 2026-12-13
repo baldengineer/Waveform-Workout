@@ -51,7 +51,7 @@ From the project root, run the following command in PowerShell with Python 3.9 o
 py scripts\rtt.py
 ```
 
-At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`board_id`](#board-id), [`led_timeout`](#mode-and-value-leds) and [`rainbow`](#rainbow-animation) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
+At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`board_id`](#board-id), [`heartbeat`](#d12-heartbeat), [`led_timeout`](#mode-and-value-leds) and [`rainbow`](#rainbow-animation) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
 
 You can also run a single command from PowerShell. This example reads the preset and frequency, then selects a 10 kHz square wave and makes frequency the active row.
 
@@ -154,7 +154,8 @@ Use the USB or RTT shell to try new rates without writing EEPROM. Both controls 
 
 | Command | Effect |
 | --- | --- |
-| `freq 1234` | Request 1,234 Hz on both outputs in SHAPE, AMP and FREQ. Enter a whole number from 1 to 10,000 without a suffix. |
+| `freq 1234` | Request 1,234 Hz on both outputs in SHAPE, AMP and FREQ. Enter a whole number from 1 to 250,000 without a suffix. |
+| `freq 250000` | Run the selected shape at the 250 kHz bench-test limit with four samples per cycle. |
 | `freq` | Read the temporary frequency or the saved frequency preset. |
 | `freq preset` | Return to the saved frequency. A named preset such as `freq 1kHz` clears the override and saves that preset. |
 | `drift 0.25` | Request a 0.25 Hz beat in XY drift. Enter 0.05 to 20 Hz with up to three decimal places. |
@@ -178,6 +179,12 @@ drift preset
 The timer has discrete settings. The shell reports the request and the nominal frequency calculated from the 24 MHz clock. Adjacent requests can produce the same rate. For example, `freq 1234` gives 1,234.060 Hz nominal and `drift 0.5` gives a 0.502 Hz beat. Changing the playback timing briefly restarts the waveform. During temporary tuning the OLED shows the nominal rate on FREQ or the positive offset on XY drift. A blue center value LED marks a temporary frequency on FREQ. Selecting an XY value with VALUE or the shell clears the temporary beat.
 
 To try the ordinary waveforms again, enter `mode shape`, then `freq 1234`. Shape and amplitude edits retain the temporary frequency. Pressing VALUE while awake on FREQ clears it and advances from the saved preset.
+
+### Testing at 250 kHz
+
+Select SHAPE, AMP or FREQ and enter `freq 250000` over USB or RTT. Both outputs now have a nominal 4 µs period. Use `freq` to check the timer result and `freq preset` to restore the saved frequency. The saved choices remain 100 Hz, 1 kHz and 10 kHz.
+
+At 1 MS/s, each DAC has just four updates per cycle. Sine and triangle produce the same sequence of center, peak, center and trough. Square holds each level for two updates. Measure amplitude and distortion at the connector under the intended load. The [filter diagnostic](#filter-diagnostic-and-board-samples) uses its own fixed DAC levels for the reconstruction filter test.
 
 ## Saved settings
 
@@ -310,7 +317,9 @@ To shorten the pause during preset changes, the trainer calculates a quarter cyc
 
 XY drift uses two circular DMA streams without refill interrupts. For the blue presets, A reads a 998-sample sine from flash, one table per amplitude. TIM6 advances A every 24 ticks. This leaves the entire 2,000-byte RAM buffer available for one sine cycle on B. [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 25, 26 or 28 ticks for blue VAL 1, 2 or 3. This keeps both channels above 850 samples per cycle and reduces the visible steps on B.
 
-For other temporary drift requests, the firmware searches timer dividers and table lengths for the closest beat. A uses 500 samples at 500 kS/s. B can store one to three complete sine cycles in the other half of the RAM buffer, with at least 128 samples per cycle on average. Temporary `freq` settings use 32 to 1,000 shared samples in complete quadrants.
+For other temporary drift requests, the firmware searches timer dividers and table lengths for the closest beat. A uses 500 samples at 500 kS/s. B can store one to three complete sine cycles in the other half of the RAM buffer, with at least 128 samples per cycle on average.
+
+Temporary `freq` settings through 10 kHz use 32 to 1,000 shared samples in complete quadrants. Above 10 kHz the trainer first tries a single cycle with an even sample count. When that misses the requested rate, it also tries fitting several cycles into the same buffer at 1 MS/s. An odd number of cycles in an even number of samples keeps the average square-wave duty at 50%. Individual edges can shift by a sample. For example, `freq 123456` plays 119 cycles in 964 samples for a nominal 123,443.983 Hz.
 
 From `firmware`, generate the flash tables at the board's 3,447 mV reference and run the host tests for state transitions, LED positions, waveform samples and trigger sequences.
 

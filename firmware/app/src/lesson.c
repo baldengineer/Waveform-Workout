@@ -104,8 +104,8 @@ static const unsigned int hz[] = {100, 1000, 10000};
 static const int scale_uv[] = {10, 25, 50};
 
 /* Find an integer timer divider and a table length before stopping playback.
- * Mono needs complete quadrants. For very slow beats, even one tick per
- * cycle matters, so allow up to three full sines in B's half of the table.
+ * Keep the original whole quadrants through 10 kHz. For very slow beats, even
+ * one tick per cycle matters, so allow up to three sines in B's half-table.
  */
 static struct tuning choose_timing(unsigned int requested, bool drift)
 {
@@ -118,7 +118,8 @@ static struct tuning choose_timing(unsigned int requested, bool drift)
 	}
 	struct tuning best = { .requested = requested };
 	unsigned int target = drift ? XY_BASE_HZ * 1000 + requested : requested;
-	unsigned int step = drift ? 1 : 4;
+	bool fast = !drift && requested > hz[VALUE_COUNT - 1];
+	unsigned int step = drift ? 1 : fast ? 2 : 4;
 	unsigned int max_samples = drift ? XY_SAMPLES : MONO_SAMPLES;
 	uint64_t best_error = 0;
 	unsigned int best_period = 0;
@@ -127,7 +128,7 @@ static struct tuning choose_timing(unsigned int requested, bool drift)
 		uint64_t clock = (uint64_t)WAVE_TIMER_HZ * cycles * (drift ? 1000 : 1);
 		/* Half-tick units keep rounding exact with one wide division per cycle count. */
 		unsigned int twice_period = 2 * clock / target;
-		unsigned int min_samples = drift ? 128 * cycles : 32;
+		unsigned int min_samples = drift ? 128 * cycles : fast ? 4 : 32;
 		for (unsigned int n = max_samples; n >= min_samples; n -= step) {
 			unsigned int ticks = (twice_period + n) / (2 * n);
 			unsigned int period = n * ticks;
@@ -146,6 +147,31 @@ static struct tuning choose_timing(unsigned int requested, bool drift)
 				best_error = error;
 				if (!error) {
 					return best;
+				}
+			}
+		}
+	}
+	/* At high frequencies one timer tick can be a large frequency step.
+	 * Also try several cycles at 1 MS/s. Odd cycle counts and even lengths
+	 * pair every phase with its opposite, keeping square duty at 50%.
+	 */
+	if (fast) {
+		for (unsigned int cycles = 3; cycles <= MONO_SAMPLES / 4; cycles += 2) {
+			unsigned int clock = DAC_MAX_RATE * cycles;
+			unsigned int n = 2 * ((clock + target) / (2 * target));
+			if (n > MONO_SAMPLES) {
+				break;
+			}
+			unsigned int product = n * target;
+			unsigned int error = product > clock ? product - clock : clock - product;
+			/* The single-cycle error above is in timer ticks. */
+			unsigned int ticks = WAVE_TIMER_HZ / DAC_MAX_RATE;
+			if ((uint64_t)error * best_period < best_error * n) {
+				best = (struct tuning){ requested, n, ticks, cycles, false };
+				best_period = n * ticks;
+				best_error = error * ticks;
+				if (!error) {
+					break;
 				}
 			}
 		}
@@ -278,14 +304,15 @@ static void fill_wave(uint16_t *wave, unsigned int count, uint8_t shape, int sca
 	}
 }
 
-static void fill_drift_b(uint16_t *wave, const struct tuning *tuning, int scale, unsigned int vref_mv)
+static void fill_tuned_wave(uint16_t *wave, const struct tuning *tuning, uint8_t shape,
+			    int scale, unsigned int vref_mv)
 {
 	unsigned int n = tuning->samples;
 	if (tuning->cycles == 1 && n % 4 == 0) {
-		fill_wave(wave, n, 0, scale, vref_mv);
+		fill_wave(wave, n, shape, scale, vref_mv);
 		return;
 	}
-	/* Fold fractional quadrants into the same interpolated sine table.
+	/* Fold fractional phases into the first quadrant.
 	 * The last sample is phase zero even for an odd length or multiple turns.
 	 */
 	unsigned int phase = 0;
@@ -295,7 +322,13 @@ static void fill_drift_b(uint16_t *wave, const struct tuning *tuning, int scale,
 			phase -= 4 * n;
 		}
 		unsigned int half = phase >= 2 * n ? phase - 2 * n : phase;
-		int level = sine_level(half <= n ? half : 2 * n - half, n);
+		unsigned int step = half <= n ? half : 2 * n - half;
+		int level;
+		switch (shape) {
+		case 1: level = 10000; break;
+		case 2: level = 10000 * step / n; break;
+		default: level = sine_level(step, n); break;
+		}
 		wave[i] = dac_code(750000 + (phase >= 2 * n ? -scale : scale) * level, vref_mv);
 	}
 }
@@ -317,11 +350,15 @@ uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, 
 		if (!drift->flash_a) {
 			fill_wave(table->drift.a, XY_SAMPLES, 0, scale, vref_mv);
 		}
-		fill_drift_b(b, drift, scale, vref_mv);
+		fill_tuned_wave(b, drift, 0, scale, vref_mv);
 		/* Both channels start at the same 750 mV center code. */
 		return b[drift->samples - 1] * 0x10001u;
 	}
-	fill_wave(table->mono, count, shape, scale, vref_mv);
+	if (lesson->mode != XY && lesson->freq.requested) {
+		fill_tuned_wave(table->mono, &lesson->freq, shape, scale, vref_mv);
+	} else {
+		fill_wave(table->mono, count, shape, scale, vref_mv);
+	}
 	if (lesson->mode != XY) {
 		uint32_t code = table->mono[count - 1];
 		return (code << 16) | code;

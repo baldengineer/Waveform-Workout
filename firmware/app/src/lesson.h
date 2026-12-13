@@ -12,7 +12,7 @@ enum {
 	WAVE_TIMER_HZ = 24000000,
 	DAC_MAX_RATE = 1000000,
 	MONO_SAMPLES = 1000,
-	FREQ_MAX_HZ = 10000,
+	FREQ_MAX_HZ = DAC_MAX_RATE / 4,
 	DRIFT_MIN_MILLIHZ = 50,
 	DRIFT_MAX_MILLIHZ = 20000,
 	XY_SAMPLES = MONO_SAMPLES / 2,
@@ -25,7 +25,7 @@ enum {
 
 /* One circular DMA buffer. Requested units are Hz for mono, mHz for the XY beat. */
 struct tuning {
-	uint16_t requested;
+	uint32_t requested;
 	uint16_t samples;
 	uint16_t ticks;
 	uint8_t cycles;
@@ -82,7 +82,7 @@ unsigned int lesson_beat_millihz(const struct tuning *drift);
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next);
 unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);
-/* In drift mode these describe A. B has its own timer and cycle length. */
+/* One DMA table can contain several cycles. In drift mode these describe A. */
 unsigned int lesson_cycle_samples(const struct lesson *lesson);
 unsigned int lesson_sample_ticks(const struct lesson *lesson);
 /* Return the packed phase-zero pair for priming.

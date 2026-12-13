@@ -17,7 +17,7 @@ static bool available;
 static uint8_t font_height;
 static uint8_t shown_mode;
 static uint8_t shown_value;
-static uint16_t shown_tuning;
+static uint32_t shown_tuning;
 
 void oled_wake(uint8_t address)
 {
@@ -86,12 +86,19 @@ void oled_show(const struct lesson *lesson)
 	const char *label = lesson_value_names[mode][value];
 	char text[16];
 	if (lesson_is_xy_drift(lesson) && !tuning) {
-		snprintk(text, sizeof(text), "drift 0.%u Hz", lesson_drift(lesson)->requested / 100u);
+		unsigned int tenths = lesson_drift(lesson)->requested / 100u % 10u;
+		snprintk(text, sizeof(text), "drift 0.%u Hz", tenths);
 		label = text;
 	} else if (tuning) {
 		if (mode == FREQ) {
 			unsigned int rate = lesson_nominal_millihz(&lesson->freq);
-			snprintk(text, sizeof(text), "%u.%03u Hz", rate / 1000, rate % 1000);
+			/* The display fits twelve 10-pixel characters. */
+			if (rate >= 100000u * 1000) {
+				unsigned int hz = (rate + 500) / 1000;
+				snprintk(text, sizeof(text), "%u.%03u kHz", hz / 1000, hz % 1000);
+			} else {
+				snprintk(text, sizeof(text), "%u.%03u Hz", rate / 1000, rate % 1000);
+			}
 		} else {
 			unsigned int beat = lesson_beat_millihz(&lesson->drift);
 			snprintk(text, sizeof(text), "+%u.%03u Hz", beat / 1000, beat % 1000);

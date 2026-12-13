@@ -19,11 +19,14 @@ else:  # Direct launch with py scripts/rtt.py
     from bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot, tuning_override
 
 
+FREQ_MAX_HZ = 250_000
+
+
 def settings_help():
     lines = [
         "Use show to read all settings, a field to read it, or a field and value to save it.",
         "Use freq to read the frequency or freq 10kHz to save a preset.",
-        "Use freq 1234 for temporary tuning (1-10000 Hz) or freq preset to resume the saved preset.",
+        f"Use freq 1234 for temporary tuning (1-{FREQ_MAX_HZ} Hz) or freq preset to resume the saved preset.",
         "Use heartbeat to check D12, heartbeat off to stop the blink, or heartbeat on to resume it.",
         "Use xy drift0.1, xy drift0.3 or xy drift0.5 to save the blue XY settings.",
         "Use drift to read the XY beat (B minus A) or drift 0.25 to set it temporarily.",
@@ -58,9 +61,11 @@ def parse_command(line):
                 return field, value
         if field == "freq":
             arg = args[0].lower()
-            if arg == "preset" or (arg.isdecimal() and 1 <= int(arg) <= 10000):
+            if arg == "preset" or (arg.isdecimal() and 1 <= int(arg) <= FREQ_MAX_HZ):
                 return f"freq {arg}", None
-            raise ValueError("Use freq with 100Hz, 1kHz, 10kHz, a whole number (1-10000) or preset.")
+            raise ValueError(
+                f"Use freq with 100Hz, 1kHz, 10kHz, a whole number (1-{FREQ_MAX_HZ}) or preset."
+            )
     raise ValueError(f"Use {field} alone or with one of {', '.join(VALUES[field])}.")
 
 

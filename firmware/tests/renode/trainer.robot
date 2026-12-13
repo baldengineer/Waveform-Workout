@@ -461,23 +461,29 @@ Numeric Frequency Reports Timer Rounding Without Writing EEPROM
     Create Trainer
     Boot Trainer    shape sine
     ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
-    FOR    ${hz}    ${nominal}    IN    1    1.000    10000    10000.000    1234    1234.060
+    FOR    ${hz}    ${nominal}    IN
+    ...    1         1.000
+    ...    10000     10000.000
+    ...    1234      1234.060
+    ...    65536     65533.981
+    ...    123456    123443.983
+    ...    250000    250000.000
         Write Line To Uart    freq ${hz}
         Wait For Line On Uart    freq_hz ${hz} (nominal ${nominal} Hz, temporary)
     END
-    FOR    ${invalid}    IN    0    10001    -1    +1    1.5    0x10    4294967297
+    FOR    ${invalid}    IN    0    250001    250kHz    -1    +1    1.5    0x10    4294967297
         Write Line To Uart    freq ${invalid}
         Wait For Line On Uart    Valid values for freq
     END
     Write Line To Uart    freq
-    Wait For Line On Uart    freq_hz 1234 (nominal 1234.060 Hz, temporary)
+    Wait For Line On Uart    freq_hz 250000 (nominal 250000.000 Hz, temporary)
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    freq 1kHz
-    Wait For Line On Uart    freq_hz 1234 (nominal 1234.060 Hz, temporary)
-    Check Test Counter    test_playback_requests    4
+    Wait For Line On Uart    freq_hz 250000 (nominal 250000.000 Hz, temporary)
+    Check Test Counter    test_playback_requests    7
     Write Line To Uart    freq preset
     Wait For Line On Uart    ^freq 1kHz$    treatAsRegex=true
-    Check Test Counter    test_playback_requests    5
+    Check Test Counter    test_playback_requests    8
     ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
     Should Be Equal    ${after}    ${before}
 
@@ -564,6 +570,19 @@ OLED Redraws Only On Visible Changes Or Wake
     Check J6 Power    ${False}
     Should Not Be In Log    ${frame}    timeout=0
     Tap Key    12
+    Wait For Log Entry    ${frame}    timeout=0
+    # FREQ must cache all 32 bits. These two requests have the same low 16 bits.
+    Write Line To Uart    mode freq
+    Wait For Line On Uart    Saved mode freq
+    Wait For Log Entry    ${frame}    timeout=0
+    Write Line To Uart    freq 250000
+    Wait For Line On Uart    freq_hz 250000
+    Wait For Log Entry    ${frame}    timeout=0
+    Write Line To Uart    freq 250000
+    Wait For Line On Uart    freq_hz 250000
+    Should Not Be In Log    ${frame}    timeout=0
+    Write Line To Uart    freq 53392
+    Wait For Line On Uart    freq_hz 53392
     Wait For Log Entry    ${frame}    timeout=0
 
 Saved Alternate OLED Address Selects Display On Next Boot

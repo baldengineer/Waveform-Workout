@@ -159,43 +159,66 @@ static void test_frequency(void)
 {
 	struct lesson s = LESSON_DEFAULT;
 	s.mode = FREQ;
-	assert(!lesson_tune(&s, FREQ, 10001));
+	assert(FREQ_MAX_HZ == 250000);
+	assert(!lesson_tune(&s, FREQ, 250001));
 	assert(!lesson_tune(&s, AMP, 100));
-	for (unsigned int hz = 1; hz <= 10000; ++hz) {
+	for (unsigned int hz = 1; hz <= FREQ_MAX_HZ; ++hz) {
 		assert(lesson_tune(&s, FREQ, hz));
+		assert(s.freq.requested == hz);
 		unsigned int n = lesson_cycle_samples(&s);
 		unsigned int ticks = lesson_sample_ticks(&s);
-		assert(n % 4 == 0 && n >= 32 && n <= MONO_SAMPLES);
+		unsigned int cycles = s.freq.cycles;
+		assert(n % 2 == 0 && cycles % 2 == 1 && n >= 4 * cycles && n <= MONO_SAMPLES);
+		if (hz <= 10000) {
+			assert(cycles == 1 && n % 4 == 0 && n >= 32);
+		}
 		assert(ticks >= 24 && ticks <= 65535);
-		double actual = 24000000.0 / (n * ticks);
+		double actual = 24000000.0 * cycles / (n * ticks);
 		assert(fabs(actual - hz) < hz * 0.004);
 		assert(lesson_nominal_millihz(&s.freq) == lround(1000 * actual));
 	}
+	assert(s.freq.samples == 4 && s.freq.ticks == 24 && s.freq.cycles == 1);
+	assert(lesson_nominal_millihz(&s.freq) == 250000000);
 	assert(lesson_tune(&s, FREQ, 1234));
 	assert(lesson_nominal_millihz(&s.freq) == 1234060);
 	assert(lesson_blue_value(&s) && lesson_value_pixel(&s) == 1);
 	assert(s.freq.samples == 748 && s.freq.ticks == 26);
-	union dac_table table;
-	for (int shape = 0; shape < 3; ++shape) {
-		s.value[SHAPE] = shape;
-		memset(&table, 0xff, sizeof(table));
-		uint32_t first = lesson_fill_cycle(&s, &table, 3447);
-		assert(first == table.mono[747] * 0x10001u);
-		assert(table.mono[748] == UINT16_MAX);
-		for (int i = 1; i <= 748; ++i) {
-			double angle = 2 * acos(-1) * i / 748;
-			double wave[] = {sin(angle), i % 748 < 374 ? 1 : -1,
-					 2 * asin(sin(angle)) / acos(-1)};
-			int code = expected_code(0.75 + 0.5 * wave[shape], 3447);
-			assert(abs(table.mono[i - 1] - code) <= 1);
-		}
-	}
 	struct lesson saved = s;
 	assert(lesson_tune(&saved, FREQ, 0));
 	assert(lesson_output_changed(&s, &saved));
 	assert(saved.value[FREQ] == 1 && lesson_sample_ticks(&saved) == 24);
 	lesson_next_value(&s);
 	assert(!s.freq.requested && s.value[FREQ] == 2 && lesson_cycle_samples(&s) == 100);
+}
+
+static void test_tuned_samples(void)
+{
+	/* Whole quadrants, fractional quadrants, multiple cycles and the four-point limit. */
+	static const unsigned int rates[] = {1234, 100000, 123456, 240000, 250000};
+	struct lesson s = LESSON_DEFAULT;
+	union dac_table table;
+	for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); ++r) {
+		assert(lesson_tune(&s, FREQ, rates[r]));
+		unsigned int n = s.freq.samples;
+		if (rates[r] == 123456) {
+			assert(s.freq.cycles > 1);
+		}
+		for (int shape = 0; shape < 3; ++shape) {
+			s.value[SHAPE] = shape;
+			memset(&table, 0xff, sizeof(table));
+			uint32_t first = lesson_fill_cycle(&s, &table, 3447);
+			assert(first == table.mono[n - 1] * 0x10001u);
+			assert(n == MONO_SAMPLES || table.mono[n] == UINT16_MAX);
+			for (unsigned int i = 1; i <= n; ++i) {
+				unsigned int phase = i * s.freq.cycles % n;
+				double angle = 2 * acos(-1) * phase / n;
+				double wave[] = {sin(angle), phase < n / 2 ? 1 : -1,
+						 2 * asin(sin(angle)) / acos(-1)};
+				int code = expected_code(0.75 + 0.5 * wave[shape], 3447);
+				assert(abs(table.mono[i - 1] - code) <= 1);
+			}
+		}
+	}
 }
 
 static void test_drift_presets(void)
@@ -326,6 +349,7 @@ int main(void)
 	test_analog(3447);
 	test_analog(3600);
 	test_frequency();
+	test_tuned_samples();
 	test_drift_presets();
 	test_drift_tuning();
 	test_triggers();

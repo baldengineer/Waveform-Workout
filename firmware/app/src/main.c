@@ -62,7 +62,7 @@ enum panel_action {
 struct panel_event {
 	enum panel_action action;
 	uint8_t field;
-	uint16_t value;
+	uint32_t value;
 	int64_t time_ms;
 	struct reply *reply;
 	struct lesson *snapshot;
@@ -95,7 +95,7 @@ int trainer_set(enum mode field, uint8_t value)
 	});
 }
 
-int trainer_tune(enum mode field, uint16_t requested, struct lesson *snapshot)
+int trainer_tune(enum mode field, uint32_t requested, struct lesson *snapshot)
 {
 	return submit_edit((struct panel_event){
 		.action = TUNE, .field = field, .value = requested, .snapshot = snapshot,
