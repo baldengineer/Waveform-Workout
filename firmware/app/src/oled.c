@@ -14,6 +14,8 @@ static const struct device *panel;
 static const struct device *const rail = DEVICE_DT_GET(DT_NODELABEL(qt_vdd));
 static bool available;
 static uint8_t font_height;
+static uint8_t shown_mode;
+static uint8_t shown_value;
 
 void oled_wake(uint8_t address)
 {
@@ -37,6 +39,7 @@ void oled_wake(uint8_t address)
 		if (!cfb_get_font_size(panel, i, &width, &font_height) &&
 		    width == 10 && font_height == 16) {
 			cfb_framebuffer_set_font(panel, i);
+			shown_mode = MODE_COUNT; /* J6 power loss discards the last frame. */
 			available = true;
 			return;
 		}
@@ -61,18 +64,26 @@ void oled_show(const struct lesson *lesson)
 	if (!available) {
 		return;
 	}
+	enum mode mode = lesson->mode;
+	uint8_t value = lesson->value[mode];
+	/* Finalizing sends the entire framebuffer, even for edits to hidden rows. */
+	if (mode == shown_mode && value == shown_value) {
+		return;
+	}
 	int height = cfb_get_display_parameter(panel, CFB_DISPLAY_HEIGHT);
 	cfb_framebuffer_clear(panel, false);
-	cfb_draw_text(panel, lesson_mode_names[lesson->mode], 0, 0);
+	cfb_draw_text(panel, lesson_mode_names[mode], 0, 0);
 	if (height >= 3 * font_height) {
 		struct cfb_position start = {0, font_height + 2};
 		struct cfb_position end = {cfb_get_display_parameter(panel, CFB_DISPLAY_WIDTH) - 1,
 					   start.y};
 		cfb_draw_line(panel, &start, &end);
 	}
-	cfb_draw_text(panel, lesson_value_names[lesson->mode][lesson->value[lesson->mode]],
-		      0, height - font_height);
+	cfb_draw_text(panel, lesson_value_names[mode][value], 0, height - font_height);
 	if (cfb_framebuffer_finalize(panel)) {
 		oled_sleep();
+		return;
 	}
+	shown_mode = mode;
+	shown_value = value;
 }

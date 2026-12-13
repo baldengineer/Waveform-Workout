@@ -38,6 +38,11 @@ struct xy_drift {
 	unsigned int fraction_b;
 };
 
+union dac_table {
+	uint16_t mono[MONO_SAMPLES];
+	uint32_t samples[XY_SAMPLES];
+};
+
 static inline bool lesson_is_xy_drift(const struct lesson *lesson)
 {
 	return lesson->mode == XY && lesson->value[XY] == XY_DRIFT;
@@ -51,7 +56,10 @@ unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);
 unsigned int lesson_cycle_samples(const struct lesson *lesson);
 unsigned int lesson_sample_rate(const struct lesson *lesson);
-uint32_t lesson_sample(const struct lesson *lesson, unsigned int phase, unsigned int vref_mv);
+/* Static analog presets only. Return the packed phase-zero pair for priming.
+ * DMA plays phases 1 through N-1, then 0. DC needs no DMA table.
+ */
+uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, unsigned int vref_mv);
 void xy_drift_init(struct xy_drift *drift, const struct lesson *lesson, unsigned int vref_mv);
 void xy_drift_fill(struct xy_drift *drift, uint32_t *samples, size_t count);
 unsigned int trigger_sequence(uint8_t value, uint8_t *pulse_us, uint8_t *marker_us);

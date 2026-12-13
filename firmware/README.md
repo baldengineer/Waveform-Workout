@@ -199,6 +199,8 @@ The animation runs until you stop it or reset the trainer. The normal indicator 
 
 Connect an I²C SSD1306 to J6 before power-up. On each panel wake the default trainer image enables the QT rail, waits for the module to reset, and initializes a **128×64** panel at 7-bit address **0x3D** for the Adafruit 326 enclosure. It displays the current row and value during the two-second button window. An absent or unresponsive module releases the QT rail and the trainer continues. The drawing code in `app/src/oled.c` uses Zephyr's native character framebuffer, which provides fonts, text, points, lines, rectangles and circles. [Zephyr framebuffer API](https://docs.zephyrproject.org/latest/doxygen/html/group__monochrome__character__framebuffer.html) · [Adafruit OLED addressing](https://learn.adafruit.com/monochrome-oled-breakouts?view=all)
 
+The trainer sends a full frame after each wake. While the display is awake, it redraws only when the visible row or value changes. Editing a different row through the shell skips the transfer.
+
 For a 128×32 panel, add the supplied overlay at build time. Use an absolute path to the overlay if building outside the firmware directory.
 
 ```sh
@@ -230,7 +232,7 @@ west build -b waveform_workout -d build/filter app -- -DCONFIG_WORKOUT_FILTER_TE
 west flash -d build/filter
 ```
 
-This image continuously plays the raw codes 1457, 1457, 324, 324 on both DACs at 1 MSample/s. Measure the connector amplitude and spectrum under the specified load. Flash `build/trainer` again to restore the front-panel exercises.
+This image continuously plays the raw codes 1457, 1457, 324, 324 on both DACs at 1 MSample/s. It uses a dedicated 16-byte circular DMA buffer. Measure the connector amplitude and spectrum under the specified load. Flash `build/trainer` again to restore the front-panel exercises.
 
 For a board-only check, build the Zephyr sample `deps/zephyr/samples/basic/blinky` for D12 or `deps/zephyr/samples/drivers/led/led_strip` for the pixel chain. Pass `-DBOARD_ROOT=<absolute path to firmware>` after `--` when building either sample.
 
@@ -249,9 +251,11 @@ The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm
 | 10 kHz sine, square or triangle | 100 | 1 MS/s |
 | 1 kHz XY at 0°, 90° or 180° | 500 | 500 kS/s |
 
-The 2,000-byte playback buffer holds one cycle of 1,000 shared 16-bit codes or 500 independent A/B pairs. For matching waveforms, DMA1 channels 2 and 4 read the same table and write separate DAC registers. A 1 Vpp, 1 kHz triangle advances about 2 mV per microsecond. At 100 Hz, a full cycle at 1 MS/s would require 20,000 bytes just for the shared table.
+The 2,000-byte DAC table holds one cycle of 1,000 shared 16-bit codes or 500 independent A/B pairs. For matching waveforms, DMA1 channels 2 and 4 read the same table and write separate DAC registers. A 1 Vpp, 1 kHz triangle advances about 2 mV per microsecond. At 100 Hz, a full cycle at 1 MS/s would require 20,000 bytes just for the shared table.
 
-XY drift uses a shared DAC sample rate of 24 ksample/s and advances B's sine phase slightly faster than A's. Every 10 ms the DMA interrupt refills the half of the buffer that just finished playing. Both phases carry over to the next refill.
+To shorten the pause during preset changes, the trainer calculates a quarter cycle of sine or triangle levels, rounds positive and negative excursions separately and mirrors the codes. A square wave needs only two codes. Fixed-phase XY uses the same sine for both channels, with B shifted by the selected number of quarter cycles. TIM6 latches phase zero first, then circular DMA plays phases 1 through the end of the cycle and wraps through phase zero.
+
+XY drift uses a shared DAC sample rate of 24 ksample/s and advances B's sine phase slightly faster than A's. Every 10 ms the DMA interrupt refills the half of the buffer that just finished playing. Both phases carry over to the next refill. The 480 pairs use 1,920 bytes. Placing the drift state immediately after those pairs saves 80 bytes of SRAM by reusing the end of the static DAC table.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
 

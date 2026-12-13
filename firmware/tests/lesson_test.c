@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void test_panel(void)
 {
@@ -31,9 +32,9 @@ static void test_panel(void)
 	}
 }
 
-static int expected_code(double volts)
+static int expected_code(double volts, unsigned int vref_mv)
 {
-	return (int)lround(volts * 4096.0 / 3.447);
+	return (int)lround(volts * 4096000.0 / vref_mv);
 }
 
 static void test_edits_during_playback(void)
@@ -54,9 +55,11 @@ static void test_edits_during_playback(void)
 	}
 }
 
-static void test_analog(void)
+static void test_analog(unsigned int vref_mv)
 {
 	struct lesson s = LESSON_DEFAULT;
+	union dac_table table;
+	assert(sizeof(table) == 2000);
 	static const double swing[] = {0.20, 0.50, 1.00};
 	static const unsigned int hz[] = {100, 1000, 10000};
 	static const unsigned int rates[] = {100000, 1000000, 1000000};
@@ -70,14 +73,20 @@ static void test_analog(void)
 				assert(count == rates[f] / hz[f] && count <= MONO_SAMPLES);
 				assert(lesson_sample_rate(&s) == rates[f]);
 				assert(24000000 % rates[f] == 0 && rates[f] <= DAC_MAX_RATE);
+				memset(&table, 0xff, sizeof(table));
+				uint32_t first = lesson_fill_cycle(&s, &table, vref_mv);
+				uint32_t last = table.mono[count - 1];
+				assert(first == ((last << 16) | last));
+				for (unsigned int i = count; i < MONO_SAMPLES; ++i) {
+					assert(table.mono[i] == UINT16_MAX);
+				}
 				for (unsigned int i = 0; i < count; ++i) {
 					double angle = 2 * acos(-1) * i / count;
 					double wave[] = {sin(angle), i < count / 2 ? 1 : -1,
 							 2 * asin(sin(angle)) / acos(-1)};
-					uint32_t pair = lesson_sample(&s, i, 3447);
-					assert((pair >> 16) == (pair & 0xffff));
-					int target = expected_code(0.75 + swing[amp] * wave[shape] / 2);
-					assert(abs((int)(pair >> 16) - target) <= 1);
+					int code = table.mono[i ? i - 1 : count - 1];
+					double volts = 0.75 + swing[amp] * wave[shape] / 2;
+					assert(abs(code - expected_code(volts, vref_mv)) <= 1);
 				}
 			}
 		}
@@ -87,18 +96,23 @@ static void test_analog(void)
 		s.mode = DC;
 		s.value[DC] = v;
 		assert(lesson_cycle_samples(&s) == 1 && lesson_sample_rate(&s) == 0);
-		uint32_t target = expected_code(dc[v]);
-		assert(lesson_sample(&s, 0, 3447) == ((target << 16) | target));
+		uint32_t target = expected_code(dc[v], vref_mv);
+		assert(lesson_fill_cycle(&s, NULL, vref_mv) == ((target << 16) | target));
 		s.mode = XY; /* Shape and frequency were left at triangle and 10 kHz. */
 		s.value[XY] = v;
 		assert(lesson_sample_rate(&s) == 500000 && lesson_cycle_samples(&s) == 500);
-		for (int i = 0; i < XY_SAMPLES; ++i) {
-			uint32_t pair = lesson_sample(&s, i, 3447);
-			double angle = 2 * acos(-1) * i / XY_SAMPLES;
-			int a = expected_code(0.75 + 0.5 * sin(angle));
-			int b = expected_code(0.75 + 0.5 * sin(angle + v * acos(-1) / 2));
-			assert(abs((int)(pair >> 16) - a) <= 1);
-			assert(abs((int)(pair & 0xffff) - b) <= 1);
+		for (int amp = 0; amp < 3; ++amp) {
+			s.value[AMP] = amp;
+			uint32_t first = lesson_fill_cycle(&s, &table, vref_mv);
+			assert(first == table.samples[XY_SAMPLES - 1]);
+			for (int i = 0; i < XY_SAMPLES; ++i) {
+				uint32_t pair = table.samples[i];
+				double angle = 2 * acos(-1) * (i + 1) / XY_SAMPLES;
+				double volts = 0.75 + swing[amp] * sin(angle) / 2;
+				int b = (i + v * XY_SAMPLES / 4) % XY_SAMPLES;
+				assert(abs((int)(pair >> 16) - expected_code(volts, vref_mv)) <= 1);
+				assert((pair & 0xffff) == (table.samples[b] >> 16));
+			}
 		}
 	}
 }
@@ -117,16 +131,22 @@ static void test_xy_drift(void)
 		struct xy_drift drift;
 		xy_drift_init(&drift, &s, 3447);
 
-		uint32_t samples[240];
+		uint32_t samples[240], split[240];
 		xy_drift_fill(&drift, samples, 1); /* The DAC's priming sample. */
 		uint32_t first = samples[0];
-		assert(first == lesson_sample(&s, 0, 3447));
+		uint32_t center = expected_code(0.75, 3447);
+		assert(first == ((center << 16) | center));
+		struct xy_drift uneven = drift;
 		for (unsigned int start = 1; start <= rate; start += 240) {
 			xy_drift_fill(&drift, samples, 240);
+			unsigned int n = start % 239;
+			xy_drift_fill(&uneven, split, n);
+			xy_drift_fill(&uneven, split + n, 240 - n);
+			assert(memcmp(samples, split, sizeof(samples)) == 0);
 			for (unsigned int i = 0; i < 240; ++i) {
 				double t = (double)(start + i) / rate;
-				int a = expected_code(0.75 + peak[amp] * sin(turn * 1000 * t));
-				int b = expected_code(0.75 + peak[amp] * sin(turn * 1001 * t));
+				int a = expected_code(0.75 + peak[amp] * sin(turn * 1000 * t), 3447);
+				int b = expected_code(0.75 + peak[amp] * sin(turn * 1001 * t), 3447);
 				assert(abs((int)(samples[i] >> 16) - a) <= 1);
 				assert(abs((int)(samples[i] & 0xffff) - b) <= 2);
 			}
@@ -157,7 +177,9 @@ int main(void)
 {
 	test_panel();
 	test_edits_during_playback();
-	test_analog();
+	test_analog(3000);
+	test_analog(3447);
+	test_analog(3600);
 	test_xy_drift();
 	test_triggers();
 	puts("Front panel, analog presets, XY phase and drift, and trigger sequences passed.");

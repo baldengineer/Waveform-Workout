@@ -16,6 +16,7 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Native shell shortcuts | Read and set the waveform fields and OLED address, try an invalid frequency, then reset and mix short and long commands. | Both syntaxes read the same saved preset, including XY drift and the alternate OLED address. Invalid input preserves the previous value. |
 | Empty J6 | Boot and run `i2c_scan` with no I²C target, then press VALUE. | The scan reports zero devices, PB5 releases the active-low rail enable, and the panel advances to square. |
 | Default OLED | Connect an I²C target at 0x3D. | The target receives the SSD1306 display-on command, the scan finds only 0x3D, and J6 stays enabled. |
+| OLED redraws | Wake the panel, edit amplitude while viewing shape, press MODE then VALUE, let J6 power down and wake it again. | The I²C target sees one frame on each wake and each visible change. Editing a hidden row or pressing MODE before release sends no frame. |
 | Alternate OLED | Connect the target at 0x3C, save its address through the shell, then reset. | J6 is off at boot. After reset, the wake press sends display-on to the saved address, and the scan finds only 0x3C. |
 | USB supply thresholds | With cable present, drive VDD through 3099, 3100, 3000, 2999, 3099, and 3100 mV. | The stack enables, disables, and enables once each at the expected crossings. It holds its prior state inside the hysteresis band. |
 | Cable reconnects | Boot with a cable, unplug and replug three times, and press VALUE during the first disconnect. Reconnect at 3050 mV before restoring nominal VDD. | Each unplug disables USB. Each reconnect waits for adequate VDD. Only boot and the button request playback, and no event requests idle. |
@@ -72,4 +73,4 @@ The indicator test attaches a capture peripheral to SPI2, checks every byte of e
 
 On the boards, measure TIM6/DMA dual-DAC playback, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
 
-All 29 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-12. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.
+All 30 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.

@@ -46,20 +46,22 @@ static const struct dma_stream marker = DMA_STREAM(MARKER_TIMER, marker);
 BUILD_ASSERT(DT_DMAS_CELL_BY_NAME(DAC_NODE, output_a, channel) ==
 	     DT_DMAS_CELL_BY_NAME(MARKER_TIMER, marker, channel));
 
-/* outputs_idle() stops DMA before a new lesson fills either table. */
+/* outputs_idle() stops DMA before a new lesson reuses this storage. */
 BUILD_ASSERT(TRIGGER_PERIOD_US <= UINT8_MAX);
-/* At 24 ksample/s, each 10 ms half fits in the shared trigger table storage. */
+/* Two 10 ms halves at 24 ksample/s leave 80 bytes for drift state. */
 enum { DRIFT_HALF_SAMPLES = XY_DRIFT_CYCLE_SAMPLES * 10 };
-BUILD_ASSERT(2 * DRIFT_HALF_SAMPLES <= XY_SAMPLES);
-static struct xy_drift drift;
 static union {
-	uint16_t mono[MONO_SAMPLES];
-	uint32_t samples[XY_SAMPLES];
+	union dac_table dac;
+	struct {
+		uint32_t samples[2 * DRIFT_HALF_SAMPLES];
+		struct xy_drift state;
+	} drift;
 	struct {
 		uint8_t pulse_us[RARE_PERIODS];
 		uint8_t marker_us[RARE_PERIODS];
 	} trigger;
 } tables;
+BUILD_ASSERT(sizeof(tables.drift.samples) <= sizeof(tables.dac));
 
 static int start_dma(const struct dma_stream *stream, const void *table, unsigned int count,
 		     size_t memory_width, size_t peripheral_width, volatile uint32_t *destination,
@@ -216,10 +218,11 @@ static void refill_drift(const struct device *dev, void *user_data, uint32_t cha
 	/* Zephyr's STM32 driver reports the half-transfer interrupt as BLOCK. */
 	switch (status) {
 	case DMA_STATUS_BLOCK:
-		xy_drift_fill(&drift, tables.samples, DRIFT_HALF_SAMPLES);
+		xy_drift_fill(&tables.drift.state, tables.drift.samples, DRIFT_HALF_SAMPLES);
 		break;
 	case DMA_STATUS_COMPLETE:
-		xy_drift_fill(&drift, tables.samples + DRIFT_HALF_SAMPLES, DRIFT_HALF_SAMPLES);
+		xy_drift_fill(&tables.drift.state, tables.drift.samples + DRIFT_HALF_SAMPLES,
+			      DRIFT_HALF_SAMPLES);
 		break;
 	default:
 		TIM6->CR1 = 0;
@@ -232,40 +235,37 @@ static int start_analog(const struct lesson *lesson)
 {
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM6 | LL_APB1_GRP1_PERIPH_DAC1);
 	DAC1->CR |= DAC_CR_EN1 | DAC_CR_EN2;
-	uint32_t *samples = tables.samples;
-	unsigned int count = lesson_cycle_samples(lesson);
-	unsigned int rate = lesson_sample_rate(lesson);
+	uint32_t *samples = tables.dac.samples;
+	unsigned int count, rate;
 	bool playback = lesson->mode != DC;
 	bool mono = lesson->mode < DC && !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST);
 	dma_callback_t callback = NULL;
 	uint32_t first;
 	if (IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST)) {
-		/* The DMA table starts with phase 1. Phase 0 is primed below. */
+		/* The diagnostic needs only four words of DMA storage. */
 		static const uint16_t codes[] = {1457, 1457, 324, 324};
+		static uint32_t filter_samples[ARRAY_SIZE(codes)];
+		samples = filter_samples;
 		count = ARRAY_SIZE(codes);
 		rate = DAC_MAX_RATE;
+		/* The DMA table starts with phase 1. Phase 0 is primed below. */
 		for (unsigned int i = 0; i < count; ++i) {
 			uint32_t code = codes[(i + 1) % count];
 			samples[i] = (code << 16) | code;
 		}
 		first = samples[count - 1];
 	} else if (lesson_is_xy_drift(lesson)) {
-		count = 2 * DRIFT_HALF_SAMPLES;
-		xy_drift_init(&drift, lesson, dac_a.vref_mv);
-		xy_drift_fill(&drift, &first, 1);
-		xy_drift_fill(&drift, samples, count);
+		count = ARRAY_SIZE(tables.drift.samples);
+		rate = lesson_sample_rate(lesson);
+		samples = tables.drift.samples;
+		xy_drift_init(&tables.drift.state, lesson, dac_a.vref_mv);
+		xy_drift_fill(&tables.drift.state, &first, 1);
+		xy_drift_fill(&tables.drift.state, samples, count);
 		callback = refill_drift;
 	} else {
-		first = lesson_sample(lesson, 0, dac_a.vref_mv);
-		for (unsigned int i = 0; i < count; ++i) {
-			uint32_t pair = i + 1 == count ? first :
-					lesson_sample(lesson, i + 1, dac_a.vref_mv);
-			if (mono) {
-				tables.mono[i] = (uint16_t)pair;
-			} else {
-				samples[i] = pair;
-			}
-		}
+		count = lesson_cycle_samples(lesson);
+		rate = lesson_sample_rate(lesson);
+		first = lesson_fill_cycle(lesson, &tables.dac, dac_a.vref_mv);
 	}
 	TIM6->ARR = playback ? TIMER_HZ / rate - 1 : 0;
 	DAC1->SR = DAC_SR_DMAUDR1 | DAC_SR_DMAUDR2;
@@ -274,10 +274,10 @@ static int start_analog(const struct lesson *lesson)
 		/* Both DACs latch on the same TIM6 event. Each DMA request
 		 * zero-extends the same halfword to a full DAC register write.
 		 */
-		int rc = start_dma(&analog, tables.mono, count, sizeof(uint16_t),
+		int rc = start_dma(&analog, tables.dac.mono, count, sizeof(uint16_t),
 				   sizeof(uint32_t), &DAC1->DHR12R1, NULL);
 		if (!rc) {
-			rc = start_dma(&output_a, tables.mono, count, sizeof(uint16_t),
+			rc = start_dma(&output_a, tables.dac.mono, count, sizeof(uint16_t),
 				       sizeof(uint32_t), &DAC1->DHR12R2, NULL);
 		}
 		if (rc) {
@@ -306,7 +306,8 @@ static int start_analog(const struct lesson *lesson)
 int outputs_apply(const struct lesson *lesson)
 {
 	outputs_idle();
-	int rc = lesson->mode == TRIG ? start_trigger(lesson->value[TRIG]) : start_analog(lesson);
+	bool trigger = !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST) && lesson->mode == TRIG;
+	int rc = trigger ? start_trigger(lesson->value[TRIG]) : start_analog(lesson);
 	if (rc) {
 		outputs_idle();
 	}

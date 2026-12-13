@@ -389,6 +389,28 @@ Default OLED Address Appears On J6
     Wait For Line On Uart    1 device(s) found on J6
     Check J6 Power    ${True}
 
+OLED Redraws Only On Visible Changes Or Wake
+    Create Trainer    0x3D
+    Boot Trainer    shape sine
+    # Each framebuffer write begins with the SSD1306 addressing and column commands.
+    ${frame}=    Set Variable    i2c1.panel: Received 9 bytes: [0x0, 0x20, 0x0, 0x21, 0x0, 0x7F, 0x22, 0x0, 0x7]
+    Tap Key    12
+    Wait For Log Entry    ${frame}    timeout=0
+    Write Line To Uart    amp 200mVpp
+    Wait For Line On Uart    Saved amp 200mVpp
+    Should Not Be In Log    ${frame}    timeout=0
+    # SHAPE sine and AMP 200mVpp both use value index zero.
+    Tap Key    14
+    Wait For Log Entry    ${frame}    timeout=0
+    Should Not Be In Log    ${frame}    timeout=0
+    Tap Key    12
+    Wait For Log Entry    ${frame}    timeout=0
+    Execute Command    emulation RunFor "2.1"
+    Check J6 Power    ${False}
+    Should Not Be In Log    ${frame}    timeout=0
+    Tap Key    12
+    Wait For Log Entry    ${frame}    timeout=0
+
 Saved Alternate OLED Address Selects Display On Next Boot
     Create Trainer    0x3C
     Boot Trainer    shape sine
