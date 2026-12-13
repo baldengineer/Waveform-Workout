@@ -123,10 +123,22 @@ Between events the CPU enters ordinary Sleep while the active waveform timer and
 
 For a quick two-channel check, select XY and set its value to 90 degrees. In XY display with equal scales and centered traces, expect a circle. In normal time display, B leads A by 250 µs. XY uses the saved amplitude. TRIG runs at logic level and uses B to mark the exercise on A.
 
-For a moving Lissajous figure, select `drift` after 180 degrees. The center value LED lights blue and the optional OLED shows `drift`. A outputs a 1,000 Hz sine and B outputs approximately 1,001 Hz. The relative phase makes one full turn in about a second. With both scope channels centered and set to equal scales in XY display, the trace cycles through lines, ellipses, and circles. The USB shell commands below select the same preset.
+### XY phase and drift presets
+
+In XY mode, press VALUE to cycle through six settings. Green VAL 1, 2 and 3 give fixed phase leads of 0°, 90° and 180°. The next three presses light the same LEDs in blue and select progressively faster drift. After blue VAL 3, VALUE wraps to green VAL 1.
+
+| Blue LED | Shell preset | Requested beat | Nominal B minus A | Time per turn |
+| --- | --- | ---: | ---: | ---: |
+| VAL 1 | `xy drift0.1` | 0.1 Hz | 0.104 Hz | 9.60 s |
+| VAL 2 | `xy drift0.3` | 0.3 Hz | 0.306 Hz | 3.27 s |
+| VAL 3 | `xy drift0.5` | 0.5 Hz | 0.486 Hz | 2.06 s |
+
+The trainer saves the selected position. A stays at 1 kHz and B runs slightly faster. With equal scales and centered channels in XY display, the trace cycles through lines, ellipses and circles. The OLED labels each blue preset by its requested beat. Enter `drift` to read the nominal beat.
+
+Use these commands to select blue VAL 2. The earlier `xy drift` command and existing single-drift EEPROM records select blue VAL 1. Use `drift 1` to try the earlier one-turn-per-second speed.
 
 ```text
-trainer settings set xy drift
+trainer settings set xy drift0.3
 trainer settings set mode xy
 ```
 
@@ -141,13 +153,13 @@ Use the USB or RTT shell to try new rates without writing EEPROM. Both controls 
 | `freq preset` | Return to the saved frequency. A named preset such as `freq 1kHz` clears the override and saves that preset. |
 | `drift 0.25` | Request a 0.25 Hz beat in XY drift. Enter 0.05 to 20 Hz with up to three decimal places. |
 | `drift` | Read the XY beat frequency, B minus A. |
-| `drift preset` | Restore the original 1.001 Hz beat. |
+| `drift preset` | Clear the override and restore the selected blue preset. With a fixed phase selected, the default beat readback is 0.1 Hz. |
 | `show` | List the saved settings followed by any temporary overrides. |
 
 To compare XY speeds, enter these commands one at a time while watching the scope in XY mode. The first two select and save the exercise. The rest adjust the speed for this session.
 
 ```text
-xy drift
+xy drift0.1
 mode xy
 drift 0.25
 drift 0.5
@@ -157,7 +169,7 @@ drift preset
 
 A remains at 1 kHz. At `drift 0.25`, B runs at about 1,000.250 Hz and gains one turn in about four seconds. To try the ordinary waveforms again, enter `mode shape`, then `freq 1234`. Shape and amplitude edits retain the temporary frequency. Pressing VALUE while awake on FREQ clears it and advances from the saved preset.
 
-The timer has discrete settings. The shell reports the request and the nominal frequency calculated from the 24 MHz clock. Adjacent requests can produce the same rate. For example, `freq 1234` gives 1,234.060 Hz nominal and `drift 0.5` gives a 0.486 Hz beat. Changing the playback timing briefly restarts the waveform. The OLED shows the nominal rate on FREQ or the positive offset on XY drift. A blue center value LED marks a temporary frequency on FREQ.
+The timer has discrete settings. The shell reports the request and the nominal frequency calculated from the 24 MHz clock. Adjacent requests can produce the same rate. For example, `freq 1234` gives 1,234.060 Hz nominal and `drift 0.5` gives a 0.486 Hz beat. Changing the playback timing briefly restarts the waveform. During temporary tuning the OLED shows the nominal rate on FREQ or the positive offset on XY drift. A blue center value LED marks a temporary frequency on FREQ. Selecting an XY value with VALUE or the shell clears the temporary beat.
 
 ## Saved settings
 
@@ -184,7 +196,7 @@ The last command prints `freq 10kHz`. Editing an inactive row preserves the acti
 | `amp` | `200mVpp`, `500mVpp`, `1Vpp` | `1Vpp` |
 | `freq` | `100Hz`, `1kHz`, `10kHz` | `1kHz` |
 | `dc` | `250mV`, `500mV`, `1V` | `250mV` |
-| `xy` | `0deg`, `90deg`, `180deg`, `drift` | `0deg` |
+| `xy` | `0deg`, `90deg`, `180deg`, `drift0.1`, `drift0.3`, `drift0.5` | `0deg` |
 | `trig` | `rare-pulse`, `pulse-width`, `missing` | `rare-pulse` |
 | `oled_addr` (shell only) | `0x3C`, `0x3D` | `0x3D` |
 | `led_timeout` (shell only) | `1`–`255` seconds, `off` or `0` for always on | `2` |
@@ -280,15 +292,17 @@ The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm
 | 10 kHz sine, square or triangle | 100 | 1 MS/s |
 | 1 kHz XY at 0°, 90° or 180° | 500 | 500 kS/s |
 | XY drift, A | 500 | 500 kS/s |
-| XY drift, B | 444 | 444.44 kS/s |
+| XY drift, B, blue VAL 1 | 331 samples over 2 cycles | 165.52 kS/s |
+| XY drift, B, blue VAL 2 | 493 samples over 3 cycles | 164.38 kS/s |
+| XY drift, B, blue VAL 3 | 389 samples over 3 cycles | 129.73 kS/s |
 
 The 2,000-byte DAC table holds one cycle of 1,000 shared 16-bit codes or 500 independent A/B pairs. For matching waveforms, DMA1 channels 2 and 4 read the same table and write separate DAC registers. A 1 Vpp, 1 kHz triangle advances about 2 mV per microsecond. At 100 Hz, a full cycle at 1 MS/s would require 20,000 bytes just for the shared table.
 
 To shorten the pause during preset changes, the trainer calculates a quarter cycle of sine or triangle levels, rounds positive and negative excursions separately and mirrors the codes. A square wave needs only two codes. Fixed-phase XY uses the same sine for both channels, with B shifted by the selected number of quarter cycles. Each DAC latches phase zero first, then circular DMA plays phases 1 through the end of the cycle and wraps through phase zero.
 
-The factory XY drift preset stores two sine cycles in 1,888 bytes of the same table. Each DMA channel repeats its own cycle without refill interrupts. At a nominal 24 MHz, TIM6 advances A every 48 ticks and [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 54 ticks. A takes 24,000 ticks per cycle and B takes 23,976. In 999 ms, A completes 999 cycles and B completes 1,000. At 1 Vpp, each DAC code change represents less than 8 mV on either channel.
+XY drift uses two circular DMA streams in the same 2,000-byte table. TIM6 advances A every 48 ticks. [TIM7 advances B](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf#page=363) every 145, 146 or 185 ticks for blue VAL 1, 2 or 3. Each preset uses the same sample sequence and timer divider as the corresponding temporary `drift` command.
 
-For temporary tuning, the firmware searches timer dividers and table lengths before stopping playback. The shared waveform uses 32 to 1,000 samples in complete quadrants. In XY drift, A keeps its original 500 samples. B can store one to three complete sine cycles in up to 500 samples, with at least 128 samples per cycle on average. This gives finer control of the beat. Some settings have larger voltage steps than the factory preset. Both timers still run without refill interrupts.
+For temporary tuning, the firmware searches timer dividers and table lengths before stopping playback. The shared waveform uses 32 to 1,000 samples in complete quadrants. In XY drift, A keeps its original 500 samples. B can store one to three complete sine cycles in up to 500 samples, with at least 128 samples per cycle on average. This gives finer control of the beat. Both timers still run without refill interrupts.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
 

@@ -77,10 +77,18 @@ class RttTest(unittest.TestCase):
         self.assertEqual(self.cli("drift", "0.25"), override)
         self.assertEqual(self.cli("drift"), override)
         self.assertEqual(self.cli("show"), reply)
-        self.assertEqual(self.cli("xy"), "xy drift")
+        self.assertEqual(self.cli("xy"), "xy drift0.5")
         self.assertEqual(self.cli("drift", "preset"), "restored")
         self.assertEqual([call.args[1] for call in self.send.call_args_list],
                          ["drift 0.25", "drift", SHOW, SHOW, "drift preset"])
+
+    def test_xy_drift_alias_on_current_and_older_firmware(self):
+        saved = self.shell(None, SHOW)
+        for name in ["drift0.1", "drift"]:
+            reply = saved.replace("xy drift0.5", f"xy {name}")
+            self.send.side_effect = [saved, f"Saved xy {name}", reply, reply]
+            self.assertEqual(self.cli("xy", "DRIFT"), f"Saved xy {name}")
+            self.assertEqual(self.cli("xy"), f"xy {name}")
 
     def test_reject_bad_input_before_opening_probe(self):
         for args in [("freq", "123Hz"), ("mode", "xy", "dc"), ("oled_addr", "0x80"),

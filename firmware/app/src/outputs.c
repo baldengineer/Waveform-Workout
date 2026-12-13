@@ -18,9 +18,6 @@ BUILD_ASSERT(DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1 &&
 	     DT_PROP(DT_NODELABEL(rcc), apb2_prescaler) == 1);
 BUILD_ASSERT(TIMER_HZ % DAC_MAX_RATE == 0 && TIMER_HZ % (100 * MONO_SAMPLES) == 0);
 BUILD_ASSERT(TIMER_HZ % (XY_BASE_HZ * XY_SAMPLES) == 0);
-BUILD_ASSERT(XY_DRIFT_B_SAMPLES % 4 == 0 && XY_SAMPLES + XY_DRIFT_B_SAMPLES <= MONO_SAMPLES);
-BUILD_ASSERT(XY_DRIFT_B_TICKS * XY_DRIFT_B_SAMPLES ==
-	     DIV_ROUND_CLOSEST(TIMER_HZ, XY_BASE_HZ + 1));
 
 static const struct gpio_dt_spec selectors[] = {
 	GPIO_DT_SPEC_GET(USER, a_select_gpios), GPIO_DT_SPEC_GET(USER, b_select_gpios)
@@ -202,7 +199,8 @@ static int start_trigger(uint8_t value)
 
 static int start_analog(const struct lesson *lesson)
 {
-	bool drift = !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST) && lesson_is_xy_drift(lesson);
+	const struct tuning *drift = !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST) &&
+				     lesson_is_xy_drift(lesson) ? lesson_drift(lesson) : NULL;
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM6 | LL_APB1_GRP1_PERIPH_DAC1);
 	/* Select B's trigger while the DAC is disabled, including on exit from drift. */
 	LL_DAC_SetTriggerSource(DAC1, LL_DAC_CHANNEL_1,
@@ -210,7 +208,7 @@ static int start_analog(const struct lesson *lesson)
 	if (drift) {
 		LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM7);
 		LL_TIM_SetTriggerOutput(TIM7, LL_TIM_TRGO_UPDATE);
-		TIM7->ARR = lesson->drift.ticks - 1;
+		TIM7->ARR = drift->ticks - 1;
 	}
 	DAC1->CR |= DAC_CR_EN1 | DAC_CR_EN2;
 	uint32_t *samples = tables.dac.samples;
@@ -243,7 +241,7 @@ static int start_analog(const struct lesson *lesson)
 		/* Separate streams let B wrap independently in drift mode. */
 		const uint16_t *a = drift ? tables.dac.drift.a : tables.dac.mono;
 		const uint16_t *b = drift ? tables.dac.drift.b : tables.dac.mono;
-		int rc = start_dma(&analog, b, drift ? lesson->drift.samples : count,
+		int rc = start_dma(&analog, b, drift ? drift->samples : count,
 				   sizeof(*b), sizeof(uint32_t), &DAC1->DHR12R1);
 		if (!rc) {
 			rc = start_dma(&output_a, a, count, sizeof(*a),

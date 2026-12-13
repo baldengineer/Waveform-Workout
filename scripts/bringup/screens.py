@@ -221,8 +221,9 @@ def marker_interval(traces):
 
 def drift_screen(traces):
     selector(traces, True)
+    expected_beat = .486  # Blue VAL 3, the largest beat in the 200 ms capture.
     frequencies = {}
-    for ch, expected in ((5, 1000), (6, 1001), (7, 1000)):
+    for ch, expected in ((5, 1000), (6, 1000 + expected_beat), (7, 1000)):
         t = traces[ch]
         window(f'CH{ch} drift Vpp', max(t.volts)-min(t.volts), .95, 1.05)
         window(f'CH{ch} drift mean (V)', fmean(t.volts), .725, .775)
@@ -235,5 +236,5 @@ def drift_screen(traces):
             (i-center)**2 for i in range(len(edges)))
         frequency = 1/slope
         frequencies[ch] = window(f'CH{ch} drift (Hz)', frequency, .98*expected, 1.02*expected)
-    beat = window('B minus A (Hz)', frequencies[6]-frequencies[5], .85, 1.15)
+    beat = window('B minus A (Hz)', frequencies[6]-frequencies[5], expected_beat-.08, expected_beat+.08)
     return {'A_hz': frequencies[5], 'B_hz': frequencies[6], 'B_minus_A_hz': beat}

@@ -14,9 +14,9 @@ import time
 
 
 if __package__:
-    from .bringup.trainer import PROMPT, VALUES, apply_settings, frequency_override, parse_snapshot
+    from .bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot, tuning_override
 else:  # Direct launch with py scripts/rtt.py
-    from bringup.trainer import PROMPT, VALUES, apply_settings, frequency_override, parse_snapshot
+    from bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot, tuning_override
 
 
 def settings_help():
@@ -24,6 +24,7 @@ def settings_help():
         "Use show to read all settings, a field to read it, or a field and value to save it.",
         "Use freq to read the frequency or freq 10kHz to save a preset.",
         "Use freq 1234 for temporary tuning (1-10000 Hz) or freq preset to resume the saved preset.",
+        "Use xy drift0.1, xy drift0.3 or xy drift0.5 to save the blue XY settings.",
         "Use drift to read the XY beat (B minus A) or drift 0.25 to set it temporarily.",
         "Enter 0.05-20 Hz with up to three decimal places. Use drift preset to reset the beat.",
         "",
@@ -49,6 +50,8 @@ def parse_command(line):
     if not args:
         return field, None
     if len(args) == 1:
+        if field == "xy" and args[0].lower() == "drift":
+            return field, "drift"
         for value in VALUES[field]:
             if value.lower() == args[0].lower():
                 return field, value
@@ -66,7 +69,7 @@ def execute(sock, name, value):
         reply = send("trainer settings show")
         saved = parse_snapshot(reply)
         if name == "freq":
-            return frequency_override(reply) or f"freq {saved['freq']}"
+            return tuning_override(reply, "freq") or f"freq {saved['freq']}"
         return reply if name == "show" else f"{name} {saved[name]}"
     if name in VALUES:
         confirmations = apply_settings(send, {name: value})

@@ -9,11 +9,23 @@ from unittest.mock import Mock
 
 from scripts.bringup import screens
 from scripts.bringup.scope_adapter import Trace
-from scripts.bringup.sequence import Evidence, run_sequence
+from scripts.bringup.sequence import Evidence, exercises, run_sequence
 from scripts.bringup.simulation import SimulatedBench
 
 
 class SequenceTests(unittest.TestCase):
+    def test_drift_screen_accepts_blue_val_3_and_distinguishes_slower_presets(self):
+        bench = SimulatedBench()
+        bench.powered = True
+        _, settings, scale, check = next(stage for stage in exercises() if stage[0] == 'xy-drift')
+        self.assertEqual(settings['xy'], 'drift0.5')
+        bench.settings.update(settings)
+        self.assertAlmostEqual(check(bench.scope.capture(scale))['B_minus_A_hz'], .486, delta=.001)
+        for slower in ('drift0.1', 'drift0.3'):
+            bench.settings['xy'] = slower
+            with self.assertRaisesRegex(screens.ScreenFailure, 'B minus A'):
+                check(bench.scope.capture(scale))
+
     def test_faults_deenergize_and_block_programming(self):
         for fault in ('compliance', 'vdd'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as out, redirect_stdout(StringIO()):

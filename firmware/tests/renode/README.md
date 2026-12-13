@@ -5,7 +5,8 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Case | Stimulus | Acceptance |
 | --- | --- | --- |
 | VALUE and restart | Boot from empty EEPROM, press and release PB12, then reset. | Playback starts at sine, advances to square once, and restores square. The shell reads square from EEPROM. |
-| XY drift beat | Set and clear a 0.25 Hz beat in SHAPE and XY drift, try invalid inputs and reset. | Only XY drift restarts on beat changes. The shell reports 0.250 Hz for the override and 1.001 Hz after `drift preset` or reset. The override leaves EEPROM unchanged. |
+| XY VALUE cycle | Advance through all six positions, reset at each blue position and set a temporary beat before the next press. | Green VAL 1–3 select 0°, 90° and 180°. Blue VAL 1–3 select 0.1, 0.3 and 0.5 Hz with nominal beats of 0.104, 0.306 and 0.486 Hz. The selected rate survives reset. VALUE clears the override and wraps from blue VAL 3 to green VAL 1. |
+| XY drift beat | Set and clear a 0.25 Hz beat in SHAPE and XY drift, try invalid inputs, switch modes and reset. | Only XY drift restarts on beat changes. The override survives mode changes and leaves EEPROM unchanged. Clearing it or resetting restores the selected rate. The legacy `xy drift` command selects `drift0.1`. |
 | Incomplete preset | Save square and triangle, then clear the second slot's commit marker. | Reset restores square. This represents the EEPROM contents before the final commit byte is written. |
 | Bad checksum | Change the newest record's shape byte while retaining its commit marker. | Reset restores the older square preset. |
 | Legacy format and sequence wrap | Seed a version 1 square preset at sequence 255 and press VALUE. | The old preset loads with OLED address 0x3D, a two-second LED timeout and board ID 0. The new slot uses version 4 and sequence 0. Reset selects triangle. |

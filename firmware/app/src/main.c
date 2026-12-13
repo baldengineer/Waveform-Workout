@@ -357,12 +357,7 @@ static int run_trainer(void)
 			case MODE_RELEASE: lesson_next_mode(&next); break;
 			case NEXT_VALUE: lesson_next_value(&next); break;
 			case SET_MODE: next.mode = event.value; break;
-			case SET_VALUE:
-				next.value[event.field] = event.value;
-				if (event.field == FREQ) {
-					lesson_tune(&next, FREQ, 0);
-				}
-				break;
+			case SET_VALUE: lesson_set_value(&next, event.field, event.value); break;
 			case TUNE:
 				if (!lesson_tune(&next, event.field, event.value)) {
 					finish_event(&event, -EINVAL);

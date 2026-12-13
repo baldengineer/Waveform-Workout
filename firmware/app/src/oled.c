@@ -85,7 +85,10 @@ void oled_show(const struct lesson *lesson)
 	}
 	const char *label = lesson_value_names[mode][value];
 	char text[16];
-	if (tuning) {
+	if (lesson_is_xy_drift(lesson) && !tuning) {
+		snprintk(text, sizeof(text), "drift 0.%u Hz", lesson_drift(lesson)->requested / 100u);
+		label = text;
+	} else if (tuning) {
 		if (mode == FREQ) {
 			unsigned int rate = lesson_nominal_millihz(&lesson->freq);
 			snprintk(text, sizeof(text), "%u.%03u Hz", rate / 1000, rate % 1000);

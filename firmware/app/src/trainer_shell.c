@@ -53,14 +53,12 @@ static void print_tuning(const struct shell *sh, const struct lesson *live, enum
 		shell_print(sh, "freq_hz %u (nominal %u.%03u Hz, temporary)",
 			    (unsigned int)live->freq.requested, mhz / 1000, mhz % 1000);
 	} else {
-		unsigned int beat = lesson_nominal_millihz(&live->drift) - XY_BASE_HZ * 1000;
-		unsigned int requested = live->drift.requested;
-		if (requested) {
-			shell_print(sh, "drift %u.%03u Hz (nominal %u.%03u Hz, temporary)",
-				    requested / 1000, requested % 1000, beat / 1000, beat % 1000);
-		} else {
-			shell_print(sh, "drift %u.%03u Hz (preset)", beat / 1000, beat % 1000);
-		}
+		const struct tuning *drift = lesson_drift(live);
+		unsigned int beat = lesson_nominal_millihz(drift) - XY_BASE_HZ * 1000;
+		unsigned int requested = drift->requested;
+		shell_print(sh, "drift %u.%03u Hz (nominal %u.%03u Hz, %s)",
+			    requested / 1000, requested % 1000, beat / 1000, beat % 1000,
+			    live->drift.requested ? "temporary" : "preset");
 	}
 }
 
@@ -196,6 +194,10 @@ static int set_setting(const struct shell *sh, const char *key, const char *arg,
 		names = lesson_value_names[field];
 		count = lesson_value_count(field);
 	}
+	/* Existing scripts and EEPROM records use the first drift position. */
+	if (field == XY && (ignore_case ? strcasecmp(arg, "drift") : strcmp(arg, "drift")) == 0) {
+		arg = names[XY_DRIFT];
+	}
 	int value = lookup(arg, names, count, ignore_case);
 	if (value < 0) {
 		shell_error(sh, "Valid values for %s:", key);
@@ -316,7 +318,8 @@ SHELL_CMD_ARG_REGISTER(freq, NULL, "Temporary Hz [1-10000|preset] or save [100Hz
 		       cmd_tune, 1, 1);
 SHELL_CMD_ARG_REGISTER(drift, NULL, "Temporary XY beat in Hz [0.05-20|preset]", cmd_tune, 1, 1);
 SHELL_CMD_ARG_REGISTER(dc, NULL, "DC level [250mV|500mV|1V]", cmd_field, 1, 1);
-SHELL_CMD_ARG_REGISTER(xy, NULL, "XY phase [0deg|90deg|180deg|drift]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(xy, NULL, "XY [0deg|90deg|180deg|drift0.1|drift0.3|drift0.5]",
+		       cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(oled_addr, NULL, "OLED on next boot [0x3C|0x3D]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(led_timeout, NULL,

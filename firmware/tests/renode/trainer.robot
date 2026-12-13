@@ -104,12 +104,15 @@ Bounce Key During Shell Edit
     END
 
 Check Pixel Frame
-    [Arguments]    ${count}    @{green_pixels}
+    [Arguments]    ${count}    @{green_pixels}    ${blue}=${None}
     ${received}=    Execute Command    sysbus.spi2.pixels LastFrame
     # GRB: green level 4 encodes as 44 44 46 44; red and blue are zero.
     ${pixels}=    Evaluate    ['44' * 12] * 9
     FOR    ${index}    IN    @{green_pixels}
         Set List Value    ${pixels}    ${index}    444446444444444444444444
+    END
+    IF    $blue is not None
+        Set List Value    ${pixels}    ${blue}    444444444444444444444644
     END
     ${expected}=    Evaluate    ''.join($pixels)
     Should Be Equal    ${received.strip()}    ${expected}
@@ -155,17 +158,36 @@ VALUE Press Advances Once And Survives Reset
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    shape square
 
-XY Drift Is Saved And Cycles Back To Fixed Phase
-    Create Trainer
+XY VALUE Cycles Through Green Phases And Three Saved Blue Drift Rates
+    Create Trainer With Pixels
     Boot Trainer    shape sine
-    Write Line To Uart    trainer settings set xy drift
-    Wait For Line On Uart    Saved xy drift
     Write Line To Uart    trainer settings set mode xy
-    Wait For Line On Uart    Playback request: xy drift
     Wait For Line On Uart    Saved mode xy
-    Reset Trainer    xy drift
-    Tap Key    12
+    Write Line To Uart    led_timeout off
+    Wait For Line On Uart    Saved led_timeout off
+    # XY is pixel 4. VAL 1, 2 and 3 are wired to pixels 2, 1 and 0.
+    Check Pixel Frame    2    4    2
+    Press Key    12    xy 90deg
+    Check Pixel Frame    3    4    1
+    Press Key    12    xy 180deg
+    Check Pixel Frame    4    4    0
+    FOR    ${rate}    ${nominal}    ${pixel}    IN
+    ...    0.1    0.104    2
+    ...    0.3    0.306    1
+    ...    0.5    0.486    0
+        Press Key    12    xy drift${rate}
+        Write Line To Uart    drift
+        Wait For Line On Uart    drift ${rate}00 Hz (nominal ${nominal} Hz, preset)
+        Reset Trainer    xy drift${rate}
+        Check Pixel Frame    2    4    blue=${pixel}
+        Write Line To Uart    drift
+        Wait For Line On Uart    drift ${rate}00 Hz (nominal ${nominal} Hz, preset)
+        # The next VALUE press must discard this override and advance one position.
+        Write Line To Uart    drift 0.25
+        Wait For Line On Uart    drift 0.250 Hz (nominal 0.250 Hz, temporary)
+    END
     Press Key    12    xy 0deg
+    Check Pixel Frame    4    4    2
     Reset Trainer    xy 0deg
 
 Temporary Beat Frequency Only Restarts XY Drift Playback
@@ -175,10 +197,10 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
     Write Line To Uart    drift preset
-    Wait For Line On Uart    drift 1.001 Hz (preset)
+    Wait For Line On Uart    drift 0.100 Hz (nominal 0.104 Hz, preset)
     Check Test Counter    test_playback_requests    1
-    Write Line To Uart    xy drift
-    Wait For Line On Uart    Saved xy drift
+    Write Line To Uart    xy drift0.3
+    Wait For Line On Uart    Saved xy drift0.3
     Write Line To Uart    mode xy
     Wait For Line On Uart    Saved mode xy
     Check Test Counter    test_playback_requests    2
@@ -197,15 +219,27 @@ Temporary Beat Frequency Only Restarts XY Drift Playback
     Wait For Line On Uart    drift 0.251 Hz (nominal 0.250 Hz, temporary)
     Check Test Counter    test_playback_requests    3
     Write Line To Uart    drift preset
-    Wait For Line On Uart    drift 1.001 Hz (preset)
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.306 Hz, preset)
     Check Test Counter    test_playback_requests    4
     Write Line To Uart    drift 0.25
     Wait For Line On Uart    ${quarter}
     ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
     Should Be Equal    ${after}    ${before}
-    Reset Trainer    xy drift
+    Reset Trainer    xy drift0.3
     Write Line To Uart    drift
-    Wait For Line On Uart    drift 1.001 Hz (preset)
+    Wait For Line On Uart    drift 0.300 Hz (nominal 0.306 Hz, preset)
+    Write Line To Uart    drift 0.25
+    Wait For Line On Uart    ${quarter}
+    Write Line To Uart    mode shape
+    Wait For Line On Uart    Saved mode shape
+    Write Line To Uart    mode xy
+    Wait For Line On Uart    Saved mode xy
+    Write Line To Uart    drift
+    Wait For Line On Uart    ${quarter}
+    Write Line To Uart    trainer settings set xy drift
+    Wait For Line On Uart    Saved xy drift0.1
+    Write Line To Uart    drift
+    Wait For Line On Uart    drift 0.100 Hz (nominal 0.104 Hz, preset)
 
 Uncommitted Newest Preset Falls Back To Previous Save
     Create Trainer
@@ -380,7 +414,7 @@ Native Shell Shortcuts Share The Saved Trainer Preset
     ...    amp      500mvpp    500mVpp
     ...    freq     10khz      10kHz
     ...    dc       500mv      500mV
-    ...    xy       drift      drift
+    ...    xy       drift      drift0.1
     ...    trig     missing    missing
         Write Line To Uart    ${field} ${input}
         Wait For Line On Uart    Saved ${field} ${expected}
@@ -393,7 +427,7 @@ Native Shell Shortcuts Share The Saved Trainer Preset
     Wait For Line On Uart    oled_addr 0x3C
     Write Line To Uart    freq 123Hz
     Wait For Line On Uart    Valid values for freq
-    Reset Trainer    xy drift
+    Reset Trainer    xy drift0.1
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    mode xy
     Wait For Line On Uart    oled_addr 0x3C

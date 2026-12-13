@@ -11,12 +11,14 @@ import subprocess
 import time
 
 
+# Nominal B minus A in Hz, in blue VAL 1 through VAL 3 order.
+DRIFT_BEATS = {"drift0.1": .104, "drift0.3": .306, "drift0.5": .486}
 VALUES = {
     "shape": ("sine", "square", "triangle"),
     "amp": ("200mVpp", "500mVpp", "1Vpp"),
     "freq": ("100Hz", "1kHz", "10kHz"),
     "dc": ("250mV", "500mV", "1V"),
-    "xy": ("0deg", "90deg", "180deg", "drift"),
+    "xy": ("0deg", "90deg", "180deg", *DRIFT_BEATS),
     "trig": ("rare-pulse", "pulse-width", "missing"),
     "oled_addr": ("0x3C", "0x3D"),
     "mode": ("shape", "amp", "freq", "dc", "xy", "trig"),
@@ -35,6 +37,8 @@ def _validate(settings, *, complete=False):
     if complete and settings.keys() != VALUES.keys():
         raise ValueError(f"Incomplete trainer preset: {settings}")
     for key, value in settings.items():
+        if key == "xy" and value == "drift":  # Alias and older EEPROM readbacks.
+            continue
         if key not in VALUES or value not in VALUES[key]:
             raise ValueError(f"Unrecognized trainer setting {key} {value}")
 
@@ -51,10 +55,11 @@ def parse_snapshot(reply):
     return saved
 
 
-def frequency_override(reply):
-    """Return the temporary frequency line separately from the EEPROM preset."""
+def tuning_override(reply, field):
+    """Return the temporary tuning line separately from the EEPROM preset."""
+    prefix = {"freq": "freq_hz ", "xy": "drift "}[field]
     for line in reply.splitlines():
-        if line.strip().startswith("freq_hz "):
+        if line.strip().startswith(prefix):
             return line.strip()
     return None
 
@@ -64,26 +69,31 @@ def apply_settings(command, changes):
     _validate(changes)
     reply = command("trainer settings show")
     current = parse_snapshot(reply)
-    clear_override = "freq" in changes and frequency_override(reply) is not None
+    clear = {key for key in ("freq", "xy") if key in changes and tuning_override(reply, key)}
     expected = {**current, **changes}
     saved = []
     for field in VALUES:
         value = expected[field]
-        if value == current[field] and not (field == "freq" and clear_override):
+        if value == current[field] and field not in clear:
             continue
         reply = command(f"trainer settings set {field} {value}")
         ack = f"Saved {field} {value}"
         if field == "oled_addr":
             ack += " for next boot"
-        if ack not in (line.strip() for line in reply.splitlines()):
+        lines = {line.strip() for line in reply.splitlines()}
+        if ack == "Saved xy drift" and "Saved xy drift0.1" in lines:
+            expected["xy"] = "drift0.1"
+            ack = "Saved xy drift0.1"
+        if ack not in lines:
             raise RuntimeError(f"Trainer did not confirm {field}: {reply}")
         saved.append(ack)
     if changes:
         reply = command("trainer settings show")
         if parse_snapshot(reply) != expected:
             raise RuntimeError(f"EEPROM readback differs from requested preset {expected}")
-        if "freq" in changes and frequency_override(reply):
-            raise RuntimeError("Temporary frequency still overrides the requested preset")
+        for key, label in (("freq", "frequency"), ("xy", "drift")):
+            if key in changes and tuning_override(reply, key):
+                raise RuntimeError(f"Temporary {label} still overrides the requested preset")
     return saved
 
 

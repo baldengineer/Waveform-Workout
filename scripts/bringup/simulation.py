@@ -4,6 +4,7 @@ import math
 from types import SimpleNamespace
 
 from .scope_adapter import Trace
+from .trainer import DRIFT_BEATS
 
 
 class SimulatedBench:
@@ -83,6 +84,8 @@ class SimulatedScope:
         if self.bench.powered and not self.bench.trainer.reset_held:
             amp = {'200mVpp': .2, '500mVpp': .5, '1Vpp': 1}[s['amp']]
             hz = 1000 if s['mode'] == 'xy' else {'100Hz': 100, '1kHz': 1000, '10kHz': 10000}[s['freq']]
+            xy = 'drift0.1' if s['xy'] == 'drift' else s['xy']
+            beat = DRIFT_BEATS.get(xy)
             for i in range(n):
                 t = (i+0.37)*dt + .000027
                 p = (t*hz) % 1
@@ -95,7 +98,7 @@ class SimulatedScope:
                 elif s['mode'] == 'dc':
                     a[i] = b[i] = {'250mV': .25, '500mV': .5, '1V': 1}[s['dc']]
                 elif s['mode'] == 'xy':
-                    angle = t if s['xy'] == 'drift' else int(s['xy'].removesuffix('deg'))/360
+                    angle = t * beat if beat else int(xy.removesuffix('deg'))/360
                     a[i] = .75 + amp/2*math.sin(2*math.pi*p)
                     b[i] = .75 + amp/2*math.sin(2*math.pi*(p+angle))
                 else:

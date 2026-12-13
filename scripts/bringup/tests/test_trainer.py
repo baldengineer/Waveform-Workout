@@ -52,6 +52,17 @@ class Shell:
 
 
 class TrainerTest(unittest.TestCase):
+    def test_xy_reselection_clears_only_temporary_drift(self):
+        saved = "\n".join(f"{k} {v}" for k, v in {**SAVED, "xy": "drift0.3"}.items())
+        saved += "\nfreq_hz 1234 (nominal 1234.060 Hz, temporary)"
+        override = saved + "\ndrift 0.250 Hz (nominal 0.250 Hz, temporary)"
+        send = MagicMock(side_effect=[override, "Saved xy drift0.3", saved])
+        self.assertEqual(trainer.apply_settings(send, {"xy": "drift0.3"}), ["Saved xy drift0.3"])
+        self.assertEqual(send.call_args_list[1].args, ("trainer settings set xy drift0.3",))
+        send.side_effect = [override, "Saved xy drift0.3", override]
+        with self.assertRaisesRegex(RuntimeError, "Temporary drift"):
+            trainer.apply_settings(send, {"xy": "drift0.3"})
+
     def test_explicit_frequency_preset_clears_override_even_if_already_saved(self):
         saved = "\n".join(f"{k} {v}" for k, v in SAVED.items())
         override = saved + "\nfreq_hz 1234 (nominal 1234.060 Hz, temporary)"

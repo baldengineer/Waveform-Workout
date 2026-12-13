@@ -12,15 +12,16 @@ static void test_panel(void)
 	static const int pixels[] = {7, 8, 6, 5, 4, 3};
 	static const int initial[] = {0, 2, 1, 0, 0, 0};
 	for (int m = 0; m < MODE_COUNT; ++m) {
-		unsigned int count = m == XY ? 4 : 3;
+		unsigned int count = m == XY ? 6 : 3;
 		assert((int)s.mode == m);
 		assert(lesson_mode_pixel(&s) == (unsigned)pixels[m]);
 		assert(lesson_value_count(m) == count);
 		for (unsigned int i = 0; i < count; ++i) {
 			unsigned int v = (initial[m] + i) % count;
 			assert(s.value[m] == v);
-			assert(lesson_is_xy_drift(&s) == (m == XY && v == XY_DRIFT));
-			assert(lesson_value_pixel(&s) == (v == XY_DRIFT ? 1 : 2 - v));
+			assert(lesson_is_xy_drift(&s) == (m == XY && v >= XY_DRIFT));
+			assert(lesson_blue_value(&s) == (m == XY && v >= XY_DRIFT));
+			assert(lesson_value_pixel(&s) == 2 - v % 3);
 			lesson_next_value(&s);
 		}
 		lesson_next_value(&s);
@@ -134,12 +135,14 @@ static void test_analog(unsigned int vref_mv)
 
 	s.mode = XY;
 	s.value[XY] = XY_DRIFT;
+	/* The original one-turn-per-second waveform remains available via "drift 1". */
+	assert(lesson_tune(&s, XY, 1000));
 	assert(lesson_cycle_samples(&s) == 500 && lesson_sample_ticks(&s) == 48);
-	assert(XY_DRIFT_B_SAMPLES == 444 && XY_DRIFT_B_TICKS == 54);
+	assert(s.drift.samples == 444 && s.drift.ticks == 54 && s.drift.cycles == 1);
 	/* In 999 ms at 24 MHz, A completes 999 cycles and B completes 1,000. */
 	unsigned int beat_ticks = 24000 * 999;
 	assert(999 * XY_SAMPLES * lesson_sample_ticks(&s) == beat_ticks);
-	assert(1000 * XY_DRIFT_B_SAMPLES * XY_DRIFT_B_TICKS == beat_ticks);
+	assert(1000 * s.drift.samples * s.drift.ticks == beat_ticks);
 	for (int amp = 0; amp < 3; ++amp) {
 		s.value[AMP] = amp;
 		memset(&table, 0xff, sizeof(table));
@@ -147,7 +150,7 @@ static void test_analog(unsigned int vref_mv)
 		uint32_t center = expected_code(0.75, vref_mv);
 		assert(first == ((center << 16) | center));
 		check_drift_sine(table.drift.a, XY_SAMPLES, swing[amp], vref_mv);
-		check_drift_sine(table.drift.b, XY_DRIFT_B_SAMPLES, swing[amp], vref_mv);
+		check_drift_sine(table.drift.b, s.drift.samples, swing[amp], vref_mv);
 	}
 }
 
@@ -192,6 +195,35 @@ static void test_frequency(void)
 	assert(saved.value[FREQ] == 1 && lesson_sample_ticks(&saved) == 24);
 	lesson_next_value(&s);
 	assert(!s.freq.requested && s.value[FREQ] == 2 && lesson_cycle_samples(&s) == 100);
+}
+
+static void test_drift_presets(void)
+{
+	static const unsigned int requested[] = {100, 300, 500};
+	static const unsigned int nominal[] = {104, 306, 486};
+	struct lesson s = LESSON_DEFAULT;
+	s.mode = XY;
+	lesson_set_value(&s, XY, 2);
+	for (unsigned int i = 0; i < 3; ++i) {
+		struct lesson last = s;
+		lesson_next_value(&s);
+		assert(lesson_output_changed(&last, &s));
+		assert(!s.drift.requested && lesson_is_xy_drift(&s));
+		const struct tuning *preset = lesson_drift(&s);
+		assert(preset->requested == requested[i]);
+		assert(lesson_nominal_millihz(preset) == 1000000 + nominal[i]);
+		struct lesson manual = s;
+		assert(lesson_tune(&manual, XY, requested[i]));
+		assert(!lesson_output_changed(&s, &manual));
+		union dac_table a = {0}, b = {0};
+		assert(lesson_fill_cycle(&s, &a, 3447) == lesson_fill_cycle(&manual, &b, 3447));
+		assert(memcmp(&a, &b, sizeof(a)) == 0);
+		assert(lesson_tune(&s, XY, 250));
+		assert(lesson_tune(&s, XY, 0) && lesson_drift(&s) == preset);
+		assert(lesson_tune(&s, XY, 250));
+	}
+	lesson_next_value(&s);
+	assert(s.value[XY] == 0 && !s.drift.requested && !lesson_blue_value(&s));
 }
 
 static void test_drift_tuning(void)
@@ -239,7 +271,7 @@ static void test_drift_tuning(void)
 	assert(seen == 0x0e);
 	assert(lesson_tune(&s, XY, 0));
 	assert(!lesson_output_changed(&before, &s));
-	assert(s.drift.samples == 444 && s.drift.ticks == 54 && s.drift.cycles == 1);
+	assert(lesson_nominal_millihz(lesson_drift(&s)) == 1000104);
 	s.mode = AMP;
 	assert(lesson_sample_ticks(&s) == 26 && lesson_cycle_samples(&s) == 748);
 }
@@ -270,6 +302,7 @@ int main(void)
 	test_analog(3447);
 	test_analog(3600);
 	test_frequency();
+	test_drift_presets();
 	test_drift_tuning();
 	test_triggers();
 	puts("Panel, presets, variable frequency, XY phase and drift, and triggers passed.");

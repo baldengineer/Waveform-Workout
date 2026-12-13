@@ -140,7 +140,7 @@ def exercises():
     for degrees in (0, 90, 180):
         yield (f'xy-{degrees}', dict(amp='1Vpp', xy=f'{degrees}deg', mode='xy'), .001,
                lambda t, d=degrees: screens.waveform(t, 1000, phase=d))
-    yield 'xy-drift', dict(amp='1Vpp', xy='drift', mode='xy'), .020, screens.drift_screen
+    yield 'xy-drift', dict(amp='1Vpp', xy='drift0.5', mode='xy'), .020, screens.drift_screen
     yield ('trigger-width', dict(trig='pulse-width', mode='trig'), .0001, screens.trigger_widths)
 
 

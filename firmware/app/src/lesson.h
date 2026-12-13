@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 enum mode { SHAPE, AMP, FREQ, DC, XY, TRIG, MODE_COUNT };
-enum { VALUE_COUNT = 3, XY_DRIFT = VALUE_COUNT };
+enum { VALUE_COUNT = 3, XY_DRIFT = VALUE_COUNT, XY_VALUE_COUNT = 2 * VALUE_COUNT };
 enum {
 	WAVE_TIMER_HZ = 24000000,
 	DAC_MAX_RATE = 1000000,
@@ -17,9 +17,6 @@ enum {
 	DRIFT_MAX_MILLIHZ = 20000,
 	XY_SAMPLES = MONO_SAMPLES / 2,
 	XY_BASE_HZ = 1000,
-	/* B takes 23,976 timer ticks per cycle, 24 fewer than A at 24 MHz. */
-	XY_DRIFT_B_SAMPLES = 444,
-	XY_DRIFT_B_TICKS = 54,
 	TRIGGER_PERIOD_US = 100,
 	RARE_PERIODS = 1000,
 };
@@ -39,11 +36,10 @@ struct lesson {
 	struct tuning drift;
 };
 
-#define DRIFT_DEFAULT { .samples = XY_DRIFT_B_SAMPLES, .ticks = XY_DRIFT_B_TICKS, .cycles = 1 }
-#define LESSON_DEFAULT { .mode = SHAPE, .value = { [AMP] = 2, [FREQ] = 1 }, .drift = DRIFT_DEFAULT }
+#define LESSON_DEFAULT { .mode = SHAPE, .value = { [AMP] = 2, [FREQ] = 1 } }
 
 extern const char *const lesson_mode_names[MODE_COUNT];
-extern const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1];
+extern const char *const lesson_value_names[MODE_COUNT][XY_VALUE_COUNT];
 /* Wire indices in printed panel order, from SHAPE through VAL 3. */
 extern const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT];
 
@@ -58,7 +54,7 @@ union dac_table {
 
 static inline bool lesson_is_xy_drift(const struct lesson *lesson)
 {
-	return lesson->mode == XY && lesson->value[XY] == XY_DRIFT;
+	return lesson->mode == XY && lesson->value[XY] >= XY_DRIFT;
 }
 
 static inline bool lesson_blue_value(const struct lesson *lesson)
@@ -68,7 +64,9 @@ static inline bool lesson_blue_value(const struct lesson *lesson)
 
 void lesson_next_mode(struct lesson *lesson);
 unsigned int lesson_value_count(enum mode mode);
+void lesson_set_value(struct lesson *lesson, enum mode field, uint8_t value);
 void lesson_next_value(struct lesson *lesson);
+const struct tuning *lesson_drift(const struct lesson *lesson);
 /* Zero restores the preset. Only FREQ and XY have temporary tuning. */
 bool lesson_tune(struct lesson *lesson, enum mode field, unsigned int requested);
 unsigned int lesson_nominal_millihz(const struct tuning *tuning);

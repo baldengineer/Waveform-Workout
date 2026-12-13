@@ -6,12 +6,12 @@ const char *const lesson_mode_names[MODE_COUNT] = {
 	[DC] = "dc", [XY] = "xy", [TRIG] = "trig",
 };
 
-const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1] = {
+const char *const lesson_value_names[MODE_COUNT][XY_VALUE_COUNT] = {
 	[SHAPE] = {"sine", "square", "triangle"},
 	[AMP] = {"200mVpp", "500mVpp", "1Vpp"},
 	[FREQ] = {"100Hz", "1kHz", "10kHz"},
 	[DC] = {"250mV", "500mV", "1V"},
-	[XY] = {"0deg", "90deg", "180deg", [XY_DRIFT] = "drift"},
+	[XY] = {"0deg", "90deg", "180deg", "drift0.1", "drift0.3", "drift0.5"},
 	[TRIG] = {"rare-pulse", "pulse-width", "missing"},
 };
 
@@ -22,16 +22,40 @@ void lesson_next_mode(struct lesson *lesson)
 
 unsigned int lesson_value_count(enum mode mode)
 {
-	return mode == XY ? VALUE_COUNT + 1 : VALUE_COUNT;
+	return mode == XY ? XY_VALUE_COUNT : VALUE_COUNT;
+}
+
+void lesson_set_value(struct lesson *lesson, enum mode field, uint8_t value)
+{
+	lesson->value[field] = value;
+	if (field == FREQ) {
+		lesson->freq = (struct tuning){0};
+	} else if (field == XY) {
+		lesson->drift = (struct tuning){0};
+	}
 }
 
 void lesson_next_value(struct lesson *lesson)
 {
-	if (lesson->mode == FREQ) {
-		lesson->freq = (struct tuning){0};
+	enum mode mode = lesson->mode;
+	lesson_set_value(lesson, mode, (lesson->value[mode] + 1) % lesson_value_count(mode));
+}
+
+const struct tuning *lesson_drift(const struct lesson *lesson)
+{
+	/* Same TIM7 settings as "drift 0.1", "drift 0.3" and "drift 0.5".
+	 * Avoid searching all timer dividers on each button press or EEPROM read.
+	 */
+	static const struct tuning presets[VALUE_COUNT] = {
+		{ .requested = 100, .samples = 331, .ticks = 145, .cycles = 2 },
+		{ .requested = 300, .samples = 493, .ticks = 146, .cycles = 3 },
+		{ .requested = 500, .samples = 389, .ticks = 185, .cycles = 3 },
+	};
+	unsigned int xy = lesson->value[XY];
+	if (lesson->drift.requested) {
+		return &lesson->drift;
 	}
-	uint8_t *value = &lesson->value[lesson->mode];
-	*value = (*value + 1) % lesson_value_count(lesson->mode);
+	return &presets[xy >= XY_DRIFT ? xy - XY_DRIFT : 0];
 }
 
 const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT] = {7, 8, 6, 5, 4, 3, 2, 1, 0};
@@ -59,12 +83,17 @@ bool lesson_output_changed(const struct lesson *previous, const struct lesson *n
 	return previous->mode != next->mode ||
 	       previous->value[next->mode] != next->value[next->mode] ||
 	       (next->mode == XY && previous->value[AMP] != next->value[AMP]) ||
-	       (lesson_is_xy_drift(next) && timing_changed(&previous->drift, &next->drift));
+	       (lesson_is_xy_drift(next) && timing_changed(lesson_drift(previous), lesson_drift(next)));
 }
 
 unsigned int lesson_value_pixel(const struct lesson *lesson)
 {
-	unsigned int position = lesson_blue_value(lesson) ? 1 : lesson->value[lesson->mode];
+	unsigned int position = lesson->value[lesson->mode];
+	if (lesson_is_xy_drift(lesson)) {
+		position -= XY_DRIFT;
+	} else if (lesson->mode == FREQ && lesson->freq.requested) {
+		position = 1;
+	}
 	return lesson_pixels[MODE_COUNT + position];
 }
 
@@ -123,7 +152,7 @@ bool lesson_tune(struct lesson *lesson, enum mode field, unsigned int requested)
 	}
 	if (field == XY && (!requested || (requested >= DRIFT_MIN_MILLIHZ &&
 					   requested <= DRIFT_MAX_MILLIHZ))) {
-		lesson->drift = requested ? choose_timing(requested, true) : (struct tuning)DRIFT_DEFAULT;
+		lesson->drift = requested ? choose_timing(requested, true) : (struct tuning){0};
 		return true;
 	}
 	return false;
@@ -261,10 +290,11 @@ uint32_t lesson_fill_cycle(const struct lesson *lesson, union dac_table *table, 
 	uint8_t shape = lesson->mode == XY ? 0 : lesson->value[SHAPE];
 	int scale = scale_uv[lesson->value[AMP]];
 	if (lesson_is_xy_drift(lesson)) {
+		const struct tuning *drift = lesson_drift(lesson);
 		fill_wave(table->drift.a, XY_SAMPLES, 0, scale, vref_mv);
-		fill_drift_b(table->drift.b, &lesson->drift, scale, vref_mv);
+		fill_drift_b(table->drift.b, drift, scale, vref_mv);
 		return ((uint32_t)table->drift.a[XY_SAMPLES - 1] << 16) |
-		       table->drift.b[lesson->drift.samples - 1];
+		       table->drift.b[drift->samples - 1];
 	}
 	fill_wave(table->mono, count, shape, scale, vref_mv);
 	if (lesson->mode != XY) {
