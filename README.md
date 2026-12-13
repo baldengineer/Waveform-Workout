@@ -8,6 +8,8 @@ An open-source tool to test oscilloscopes for basic operation.
 
 Rev 1 is being tested.
 
+See [oscilloscope screenshots for all six modes](https://github.com/baldengineer/Waveform-Workout/wiki/Oscilloscope-Screenshots).
+
 ## Bench bring-up
 
 The [Rev 1 bring-up guide](docs/bringup.md) gives the Keithley 2450 hookup, eight-channel probe map, first-power checks and one-command functional test. From the project root, run `py -3.12 -m scripts.bringup simulate` to rehearse the sequence offline.
