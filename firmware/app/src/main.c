@@ -17,19 +17,37 @@ static const struct device *const buttons = DEVICE_DT_GET(DT_PATH(buttons));
 static const struct gpio_dt_spec diagnostic = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
 static const struct device *const pixel_spi = DEVICE_DT_GET(DT_BUS(PIXELS));
 
+static enum heartbeat_mode heartbeat_mode;
+static bool heartbeat_lit;
+
 static void heartbeat(struct k_timer *timer)
 {
-	static bool light;
-	light = !light;
-	gpio_pin_set_dt(&diagnostic, light);
-	k_timer_start(timer, light ? K_MSEC(20) : K_MSEC(4980), K_NO_WAIT);
+	heartbeat_lit = !heartbeat_lit;
+	gpio_pin_set_dt(&diagnostic, heartbeat_lit);
+	k_timer_start(timer, heartbeat_lit ? K_MSEC(20) : K_MSEC(4980), K_NO_WAIT);
 }
 K_TIMER_DEFINE(heartbeat_timer, heartbeat, NULL);
 
+/* Only the trainer thread changes the mode. Stop the timer before ending a pulse. */
+static int control_heartbeat(enum heartbeat_mode mode)
+{
+	if (mode == HEARTBEAT_QUERY || mode == heartbeat_mode || heartbeat_mode == HEARTBEAT_FAULT) {
+		return heartbeat_mode;
+	}
+	if (mode == HEARTBEAT_ON) {
+		k_timer_start(&heartbeat_timer, K_SECONDS(5), K_NO_WAIT);
+	} else {
+		k_timer_stop(&heartbeat_timer);
+		heartbeat_lit = false;
+		gpio_pin_set_dt(&diagnostic, mode == HEARTBEAT_FAULT);
+	}
+	heartbeat_mode = mode;
+	return mode;
+}
+
 static void indicate_fault(void)
 {
-	k_timer_stop(&heartbeat_timer);
-	gpio_pin_set_dt(&diagnostic, 1);
+	control_heartbeat(HEARTBEAT_FAULT);
 }
 
 struct reply {
@@ -39,7 +57,7 @@ struct reply {
 
 enum panel_action {
 	MODE_PRESS, MODE_RELEASE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS,
-	SET_LED_TIMEOUT, SET_BOARD_ID, RAINBOW, TUNE, GET_LESSON
+	SET_LED_TIMEOUT, SET_BOARD_ID, HEARTBEAT, RAINBOW, TUNE, GET_LESSON
 };
 struct panel_event {
 	enum panel_action action;
@@ -105,6 +123,11 @@ int trainer_set_led_timeout(uint8_t seconds)
 int trainer_set_board_id(uint8_t id)
 {
 	return submit_edit((struct panel_event){ .action = SET_BOARD_ID, .value = id });
+}
+
+int trainer_heartbeat(enum heartbeat_mode mode)
+{
+	return submit_edit((struct panel_event){ .action = HEARTBEAT, .value = mode });
 }
 
 int trainer_rainbow(enum rainbow_action action)
@@ -321,6 +344,10 @@ static int run_trainer(void)
 			finish_event(&event, 0);
 			continue;
 		}
+		if (event.action == HEARTBEAT) {
+			finish_event(&event, control_heartbeat(event.value));
+			continue;
+		}
 		if (event.action == RAINBOW) {
 			finish_event(&event, control_rainbow(&state, event.value, &lesson));
 			continue;
@@ -369,6 +396,7 @@ static int run_trainer(void)
 			case SET_BOARD_ID: next_panel.board_id = event.value; break;
 			case MODE_PRESS:
 			case GET_LESSON:
+			case HEARTBEAT:
 			case RAINBOW: break; /* Handled above. */
 			}
 			if (!outputs_running || lesson_output_changed(&lesson, &next)) {
@@ -420,7 +448,7 @@ int main(void)
 		/* A console fault must not prevent standalone waveform playback. */
 		indicate_fault();
 	} else if (!IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST)) {
-		k_timer_start(&heartbeat_timer, K_SECONDS(5), K_NO_WAIT);
+		control_heartbeat(HEARTBEAT_ON);
 	}
 	int rc = outputs_init();
 	if (!rc) {

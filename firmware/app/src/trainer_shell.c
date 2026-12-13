@@ -284,6 +284,32 @@ static int cmd_tune(const struct shell *sh, size_t argc, char **argv)
 	return rc;
 }
 
+static int cmd_heartbeat(const struct shell *sh, size_t argc, char **argv)
+{
+	enum heartbeat_mode mode = HEARTBEAT_QUERY;
+	if (argc == 2) {
+		if (strcasecmp(argv[1], "on") == 0) {
+			mode = HEARTBEAT_ON;
+		} else if (strcasecmp(argv[1], "off") == 0) {
+			mode = HEARTBEAT_OFF;
+		} else {
+			shell_error(sh, "Use heartbeat [on|off]");
+			return -EINVAL;
+		}
+	}
+	int state = trainer_heartbeat(mode);
+	if (state < 0) {
+		shell_error(sh, "Heartbeat command failed (%d)", state);
+		return state;
+	}
+	if (state == HEARTBEAT_FAULT) {
+		shell_print(sh, "heartbeat off (D12 held on by fault)");
+	} else {
+		shell_print(sh, "heartbeat %s", state == HEARTBEAT_ON ? "on" : "off");
+	}
+	return 0;
+}
+
 static int cmd_rainbow(const struct shell *sh, size_t argc, char **argv)
 {
 	enum rainbow_action action = RAINBOW_STATUS;
@@ -324,6 +350,7 @@ SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", c
 SHELL_CMD_ARG_REGISTER(oled_addr, NULL, "OLED on next boot [0x3C|0x3D]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(led_timeout, NULL,
 		       "MODE/VALUE LED sleep [1-255 seconds|off or 0 for always on]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(heartbeat, NULL, "D12 keep-alive blink until reset [on|off]", cmd_heartbeat, 1, 1);
 SHELL_CMD_ARG_REGISTER(rainbow, NULL, "Cycle the panel LEDs [on|off|toggle]", cmd_rainbow, 1, 1);
 SHELL_CMD_ARG_REGISTER(board_id, NULL, "Board ID [1-255 decimal|0 for unassigned]", cmd_field, 1, 1);
 

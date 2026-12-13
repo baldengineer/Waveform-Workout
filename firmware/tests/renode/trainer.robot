@@ -58,6 +58,18 @@ Check J6 Power
     ${on}=    Evaluate    (int($odr.strip(), 0) & 0x20) == 0
     Should Be Equal    ${on}    ${powered}
 
+Check D12
+    [Arguments]    ${lit}
+    # STM32 GPIOA ODR bit 2 is active high.
+    ${odr}=    Execute Command    sysbus ReadDoubleWord 0x50000014
+    ${on}=    Evaluate    (int($odr.strip(), 0) & 4) != 0
+    Should Be Equal    ${on}    ${lit}
+
+Check Heartbeat Command
+    [Arguments]    ${command}    ${expected}
+    Write Line To Uart    ${command}
+    Wait For Line On Uart    ^heartbeat ${expected}$    treatAsRegex=true
+
 Set Test Input
     [Arguments]    ${symbol}    ${value}
     Execute Command    sysbus WriteDoubleWord `sysbus GetSymbolAddress "${symbol}"` ${value}
@@ -818,13 +830,61 @@ Battery Heartbeat Leaves The Panel Asleep
     Execute Command    sysbus.cpu AddHook `sysbus GetSymbolAddress "heartbeat"` 'self.InfoLog("D12 timer")'
     Wait For Log Entry    D12 timer    pauseEmulation=True
     Execute Command    emulation RunFor "0.005"
-    ${on}=    Execute Command    sysbus ReadDoubleWord 0x50000014
-    Should Be True    int($on.strip(), 0) & 4
+    Check D12    ${True}
     Execute Command    emulation RunFor "0.020"
-    ${off}=    Execute Command    sysbus ReadDoubleWord 0x50000014
-    Should Be True    (int($off.strip(), 0) & 4) == 0
+    Check D12    ${False}
     Check J6 Power    ${False}
     Check Test Counter    test_playback_requests    1
+
+Heartbeat Command Stops A Pulse Until Reenabled Or Reset
+    Create Trainer    0x3D
+    Boot Trainer    shape sine
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Check Heartbeat Command    heartbeat    on
+    Execute Command    sysbus.cpu AddHook `sysbus GetSymbolAddress "heartbeat"` 'self.InfoLog("D12 timer")'
+    Wait For Log Entry    D12 timer    timeout=6    pauseEmulation=True
+    Execute Command    emulation RunFor "0.002"
+    Check D12    ${True}
+    Check Heartbeat Command    heartbeat off    off
+    Check D12    ${False}
+    Write Line To Uart    heartbeat invalid
+    Wait For Line On Uart    Use heartbeat
+    Check Heartbeat Command    heartbeat    off
+    Execute Command    emulation RunFor "5.1"
+    Should Not Be In Log    D12 timer    timeout=0
+    Check D12    ${False}
+    Check Heartbeat Command    heartbeat on    on
+    Wait For Log Entry    D12 timer    timeout=6    pauseEmulation=True
+    Execute Command    emulation RunFor "0.005"
+    Check D12    ${True}
+    Execute Command    emulation RunFor "0.020"
+    Check D12    ${False}
+    Check Heartbeat Command    heartbeat off    off
+    Check J6 Power    ${False}
+    Check Test Counter    test_playback_requests    1
+    ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Should Be Equal    ${after}    ${before}
+    Reset Trainer    shape sine
+    Check Heartbeat Command    heartbeat    on
+
+Heartbeat Command Preserves The Steady Fault Light
+    Create Trainer    0x3D
+    Boot Trainer    shape sine
+    Check Heartbeat Command    heartbeat off    off
+    Set Test Input    test_playback_fault    1
+    Write Line To Uart    shape square
+    Wait For Line On Uart    Update failed
+    Check D12    ${True}
+    Execute Command    sysbus.cpu AddHook `sysbus GetSymbolAddress "heartbeat"` 'self.InfoLog("D12 timer")'
+    FOR    ${command}    IN    heartbeat    heartbeat off    heartbeat on
+        Write Line To Uart    ${command}
+        Wait For Line On Uart    heartbeat off (D12 held on by fault)
+        Check D12    ${True}
+    END
+    Execute Command    emulation RunFor "5.1"
+    Should Not Be In Log    D12 timer    timeout=0
+    Check D12    ${True}
+    Check Test Counter    test_playback_requests    2
 
 Holding A Wake Press Through Timeout Leaves The Preset Alone
     Create Trainer    0x3D

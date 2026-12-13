@@ -70,6 +70,14 @@ class RttTest(unittest.TestCase):
         self.assertEqual([call.args[1] for call in self.send.call_args_list],
                          ["freq 1", "freq 10000", "freq 1234", SHOW, SHOW, "freq preset", SHOW])
 
+    def test_heartbeat_passthrough(self):
+        self.send.side_effect = ["heartbeat on", "heartbeat off", "heartbeat on"]
+        self.assertEqual(self.cli("heartbeat"), "heartbeat on")
+        self.assertEqual(self.cli("heartbeat", "off"), "heartbeat off")
+        self.assertEqual(self.cli("heartbeat", "on"), "heartbeat on")
+        self.assertEqual([call.args[1] for call in self.send.call_args_list],
+                         ["heartbeat", "heartbeat off", "heartbeat on"])
+
     def test_xy_drift_passthrough_and_saved_setting(self):
         override = "drift 0.250 Hz (nominal 0.250 Hz, temporary)"
         reply = self.shell(None, SHOW) + "\n" + override
@@ -107,6 +115,8 @@ class RttTest(unittest.TestCase):
         self.open.assert_not_called()
         self.assertIn("freq 1234", out.getvalue())
         self.assertIn("freq preset", out.getvalue())
+        self.assertIn("heartbeat off", out.getvalue())
+        self.assertIn("heartbeat on", out.getvalue())
         self.assertIn("drift 0.25", out.getvalue())
         self.assertIn("drift preset", out.getvalue())
         for field, choices in VALUES.items():

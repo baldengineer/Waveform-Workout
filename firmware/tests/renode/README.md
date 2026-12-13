@@ -34,6 +34,8 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Rainbow command | Read `rainbow`, start the animation, try an invalid argument, stop it, then toggle it on and reset. | SPI2 carries nine distinct, lit pixels with changing colors. Stopping restores the dark panel. J6 stays off, EEPROM and playback stay unchanged, and reset clears the animation. |
 | Three-second MODE hold | Hold MODE from dark for over six seconds. Release it, set `led_timeout off`, then hold MODE again for three seconds. | The first hold starts the rainbow once at three seconds while J6 sleeps. The second restores the original indicators before release. Neither hold saves a preset or restarts playback. |
 | Battery heartbeat | Observe D12 five seconds after startup with VBUS absent. | D12 pulses briefly, J6 stays off, and the USB power worker stays idle. |
+| Heartbeat control | Stop D12 during its pulse, try an invalid value, re-enable, stop again and reset. | D12 turns off immediately and the timer stops. Re-enabling restores the pulse. Reset restores the default. Playback, J6 and EEPROM stay unchanged. |
+| Heartbeat fault | Disable the blink and inject a playback error. | D12 stays on and the shell reports the fault through both off and on requests. |
 | Held button | Hold MODE from dark for 2.2 seconds, release it, then press VALUE. | The OLED powers down while MODE is held. Release leaves the panel dark, VALUE wakes it, and EEPROM and playback retain their boot state until the next press. |
 | Sleep and button wake | Wait for the CPU to enter ordinary Sleep, then assert VALUE on PB12. | Renode observes a wake, the GPIO key handler runs, playback stays on the original sine, EEPROM remains untouched, and the CPU returns to Sleep. |
 | Sleep and cable wake | Assert VBUS on PA15 while the CPU is in ordinary Sleep. | The GPIO interrupt schedules the power check, USB enables once, and playback receives no additional requests. |
@@ -77,4 +79,4 @@ The indicator test attaches a capture peripheral to SPI2, checks every byte of e
 
 On the boards, measure TIM6/DMA dual-DAC playback, TIM7 timing on B in XY drift, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
 
-All 33 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.
+All 35 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-13. With the factory timeout, the captured VALUE frame went dark after 1,999 ms of emulated time.

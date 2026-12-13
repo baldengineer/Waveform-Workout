@@ -24,6 +24,7 @@ def settings_help():
         "Use show to read all settings, a field to read it, or a field and value to save it.",
         "Use freq to read the frequency or freq 10kHz to save a preset.",
         "Use freq 1234 for temporary tuning (1-10000 Hz) or freq preset to resume the saved preset.",
+        "Use heartbeat to check D12, heartbeat off to stop the blink, or heartbeat on to resume it.",
         "Use xy drift0.1, xy drift0.3 or xy drift0.5 to save the blue XY settings.",
         "Use drift to read the XY beat (B minus A) or drift 0.25 to set it temporarily.",
         "Enter 0.05-20 Hz with up to three decimal places. Use drift preset to reset the beat.",

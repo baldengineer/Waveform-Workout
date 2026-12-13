@@ -119,9 +119,15 @@ Use DC coupling and a 1 MΩ input. Connect CH1 to J2 and CH2 to TP3 with ground 
 
 By default, the panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the indicators are lit, tap MODE to select the next row on release or press VALUE to cycle its settings. Hold MODE for three seconds to toggle the [rainbow animation](#rainbow-animation). Both the indicators and the optional OLED default to two seconds after the last debounced press. You can [change the LED timeout](#mode-and-value-leds) independently.
 
-Between events the CPU enters ordinary Sleep while the active waveform timer and DMA continue driving the outputs. D12 gives a 20 ms heartbeat every five seconds during normal trainer operation and stays on after an application setup or update error.
+Between events the CPU enters ordinary Sleep while the active waveform timer and DMA continue driving the outputs.
 
 For a quick two-channel check, select XY and set its value to 90 degrees. In XY display with equal scales and centered traces, expect a circle. In normal time display, B leads A by 250 µs. XY uses the saved amplitude. TRIG runs at logic level and uses B to mark the exercise on A.
+
+### D12 heartbeat
+
+By default, the green D12 LED flashes for 20 ms every five seconds. Run `heartbeat off` over USB or RTT to stop the blink and its timer until reset. Enter `heartbeat` to check the setting or `heartbeat on` to resume blinking after five seconds. These commands leave the MODE and VALUE LEDs, waveform and EEPROM unchanged.
+
+An application setup or update fault holds D12 on until reset, even if you disabled the heartbeat. In that case the command reports `heartbeat off (D12 held on by fault)`.
 
 ### XY phase and drift presets
 
