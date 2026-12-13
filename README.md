@@ -6,7 +6,7 @@ An open-source tool to test oscilloscopes for basic operation.
 
 ## Status
 
-r1 is at the fab.
+Rev 1 is being tested.
 
 ## Bench bring-up
 
