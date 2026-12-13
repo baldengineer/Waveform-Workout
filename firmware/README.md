@@ -51,7 +51,7 @@ From the project root, run the following command in PowerShell with Python 3.9 o
 py scripts\rtt.py
 ```
 
-At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`board_id`](#board-id) and [`led_timeout`](#mode-and-value-leds) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
+At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`board_id`](#board-id), [`led_timeout`](#mode-and-value-leds) and [`rainbow`](#rainbow-animation) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
 
 You can also run a single command from PowerShell. This example reads the preset and frequency, then selects a 10 kHz square wave and makes frequency the active row.
 
@@ -117,7 +117,7 @@ For a release, update [app/VERSION](app/VERSION) and commit before building. Eac
 
 Use DC coupling and a 1 MΩ input. Connect CH1 to J2 and CH2 to TP3 with ground at TP4. With fresh EEPROM, both channels should show matching 1 kHz sines from about +0.25 to +1.25 V.
 
-By default, the panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the LEDs are lit, MODE selects the next row and VALUE cycles its settings. Both the LEDs and the optional OLED default to two seconds after the last debounced press. You can [change the LED timeout](#mode-and-value-leds) independently.
+By default, the panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the indicators are lit, tap MODE to select the next row on release or press VALUE to cycle its settings. Hold MODE for three seconds to toggle the [rainbow animation](#rainbow-animation). Both the indicators and the optional OLED default to two seconds after the last debounced press. You can [change the LED timeout](#mode-and-value-leds) independently.
 
 Between events the CPU enters ordinary Sleep while the active waveform timer and DMA continue driving the outputs. D12 gives a 20 ms heartbeat every five seconds during normal trainer operation and stays on after an application setup or update error.
 
@@ -186,6 +186,14 @@ Use the Zephyr shell over USB or RTT. The same setting applies on battery and US
 | `led_timeout 2` | Restore the factory timeout. |
 
 Changing to a timed setting starts a fresh countdown if the LEDs are lit. Dark LEDs stay dark until the next button press. Holding a button or changing waveform settings in the shell does not restart the countdown. The optional OLED still wakes only on a button press and releases J6 power after two seconds of inactivity.
+
+### Rainbow animation
+
+Hold **MODE for three seconds** to start or stop a moving rainbow across all nine front-panel LEDs, even when the panel is dark. Each hold toggles the animation once. Release MODE before holding it again. The hold leaves the selected row, waveform and saved settings unchanged.
+
+Use `rainbow on`, `rainbow off` or `rainbow toggle` in the USB or RTT shell. Enter `rainbow` alone to read the current state.
+
+The animation runs until you stop it or reset the trainer. The normal indicator and OLED timers keep running. When you stop the animation, the LEDs show the current selection if the indicator timer is still active or `led_timeout` is `off`. Otherwise they go dark.
 
 ## Optional SSD1306 OLED
 

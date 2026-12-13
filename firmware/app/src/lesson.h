@@ -28,6 +28,8 @@ struct lesson {
 
 extern const char *const lesson_mode_names[MODE_COUNT];
 extern const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1];
+/* Wire indices in printed panel order, from SHAPE through VAL 3. */
+extern const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT];
 
 struct xy_drift {
 	uint16_t sine[DRIFT_SINE_SAMPLES];

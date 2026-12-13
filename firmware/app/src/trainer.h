@@ -10,4 +10,8 @@ int trainer_set_oled_address(uint8_t address);
 int trainer_set_led_timeout(uint8_t seconds);
 int trainer_set_board_id(uint8_t id);
 
+enum rainbow_action { RAINBOW_STATUS, RAINBOW_ON, RAINBOW_OFF, RAINBOW_TOGGLE };
+/* Returns the current state (0 or 1) or a negative error. */
+int trainer_rainbow(enum rainbow_action action);
+
 #endif

@@ -190,6 +190,30 @@ static int cmd_field(const struct shell *sh, size_t argc, char **argv)
 	return set_setting(sh, argv[0], argv[1], true);
 }
 
+static int cmd_rainbow(const struct shell *sh, size_t argc, char **argv)
+{
+	enum rainbow_action action = RAINBOW_STATUS;
+	if (argc == 2) {
+		if (strcasecmp(argv[1], "on") == 0) {
+			action = RAINBOW_ON;
+		} else if (strcasecmp(argv[1], "off") == 0) {
+			action = RAINBOW_OFF;
+		} else if (strcasecmp(argv[1], "toggle") == 0) {
+			action = RAINBOW_TOGGLE;
+		} else {
+			shell_error(sh, "Use rainbow [on|off|toggle]");
+			return -EINVAL;
+		}
+	}
+	int state = trainer_rainbow(action);
+	if (state < 0) {
+		shell_error(sh, "Rainbow command failed (%d)", state);
+		return state;
+	}
+	shell_print(sh, "rainbow %s", state ? "on" : "off");
+	return 0;
+}
+
 SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware build, console, board ID and Zephyr version.",
 		       cmd_version, 1, 0);
 SHELL_CMD_ARG_REGISTER(show, NULL, "Read all saved settings.", cmd_show, 1, 0);
@@ -203,6 +227,7 @@ SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", c
 SHELL_CMD_ARG_REGISTER(oled_addr, NULL, "OLED on next boot [0x3C|0x3D]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(led_timeout, NULL,
 		       "MODE/VALUE LED sleep [1-255 seconds|off or 0 for always on]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(rainbow, NULL, "Cycle the panel LEDs [on|off|toggle]", cmd_rainbow, 1, 1);
 SHELL_CMD_ARG_REGISTER(board_id, NULL, "Board ID [1-255 decimal|0 for unassigned]", cmd_field, 1, 1);
 
 SHELL_STATIC_SUBCMD_SET_CREATE(settings_commands,

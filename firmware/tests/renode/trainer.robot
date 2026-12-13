@@ -116,6 +116,23 @@ Check Pixel Frame
     ${actual}=    Execute Command    sysbus.spi2.pixels FrameCount
     Should Be Equal As Integers    ${actual}    ${count}
 
+Check Rainbow Command
+    [Arguments]    ${command}    ${expected}
+    Write Line To Uart    ${command}
+    Wait For Line On Uart    ^rainbow ${expected}$    treatAsRegex=true
+
+Read Rainbow Frame
+    ${frame}=    Execute Command    sysbus.spi2.pixels LastFrame
+    # Each GRB pixel has 24 encoded bits. Every pixel should be lit with its own hue.
+    Should Match Regexp    ${frame.strip()}    ^[46]{216}$
+    ${pixels}=    Evaluate    re.findall('(.{8})(.{8})(.{8})', $frame.strip())    modules=re
+    Should Be True    ('44444444',) * 3 not in $pixels
+    List Should Not Contain Duplicates    ${pixels}
+    # The 4/6 encoding preserves channel order. Each primary should lead somewhere.
+    ${dominant}=    Evaluate    {p.index(max(p)) for p in $pixels}
+    Length Should Be    ${dominant}    3
+    RETURN    ${pixels}
+
 Observe CPU Sleep
     [Arguments]    ${wake_handler}    ${work_handler}
     Create Log Tester    1
@@ -560,6 +577,72 @@ Disabled LED Timeout Survives USB Removal And Battery Boot
     Wait For Line On Uart    Saved led_timeout off
     Check Pixel Frame    6    7    1
     Check Test Counter    test_playback_requests    2
+
+Rainbow Command Cycles All Nine Pixels Until Stopped Or Reset
+    Create Trainer With Pixels
+    Boot Trainer    shape sine
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Check Rainbow Command    rainbow    off
+    Check Rainbow Command    rainbow on    on
+    ${first}=    Read Rainbow Frame
+    # In GRB order, SHAPE starts red, DC green and VAL 1 blue. Peak level is 12.
+    ${dark}=    Set Variable    44444444
+    ${peak}=    Set Variable    44446644
+    Should Be True    $first[7] == ($dark, $peak, $dark)
+    Should Be True    $first[5] == ($peak, $dark, $dark)
+    Should Be True    $first[2] == ($dark, $dark, $peak)
+    Execute Command    emulation RunFor "0.4"
+    ${second}=    Read Rainbow Frame
+    FOR    ${i}    IN RANGE    9
+        Should Not Be Equal    ${first}[${i}]    ${second}[${i}]
+    END
+    Check J6 Power    ${False}
+    Write Line To Uart    rainbow invalid
+    Wait For Line On Uart    Use rainbow
+    Check Rainbow Command    rainbow    on
+    Check Rainbow Command    rainbow off    off
+    ${stopped}=    Execute Command    sysbus.spi2.pixels FrameCount
+    Execute Command    emulation RunFor "0.3"
+    Check Pixel Frame    ${stopped}
+    Check Rainbow Command    rainbow toggle    on
+    ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Should Be Equal    ${after}    ${before}
+    Check Test Counter    test_playback_requests    1
+    Reset Trainer    shape sine
+    Check Rainbow Command    rainbow    off
+    Check Pixel Frame    1
+
+Holding MODE For Three Seconds Toggles Rainbow Once Without Changing The Row
+    Create Trainer With Pixels
+    Boot Trainer    shape sine
+    Execute Command    sysbus.gpioPortB OnGPIO 14 false
+    Execute Command    emulation RunFor "2.9"
+    Check Rainbow Command    rainbow    off
+    Check J6 Power    ${False}
+    Execute Command    emulation RunFor "0.25"
+    Read Rainbow Frame
+    Execute Command    emulation RunFor "3.1"
+    Execute Command    sysbus.gpioPortB OnGPIO 14 true
+    Execute Command    emulation RunFor "0.1"
+    Check Rainbow Command    rainbow    on
+    Read Rainbow Frame
+    Check J6 Power    ${False}
+    ${commit}=    Execute Command    sysbus ReadByte 0x0808000C
+    Should Be Equal As Integers    ${commit}    0
+    # A second hold with always-on indicators must restore the original selection.
+    Write Line To Uart    led_timeout off
+    Wait For Line On Uart    Saved led_timeout off
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Execute Command    sysbus.gpioPortB OnGPIO 14 false
+    Execute Command    emulation RunFor "3.2"
+    Check Rainbow Command    rainbow    off
+    ${stopped}=    Execute Command    sysbus.spi2.pixels FrameCount
+    Execute Command    sysbus.gpioPortB OnGPIO 14 true
+    Execute Command    emulation RunFor "0.1"
+    Check Pixel Frame    ${stopped}    7    2
+    ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Should Be Equal    ${after}    ${before}
+    Check Test Counter    test_playback_requests    1
 
 Battery Heartbeat Leaves The Panel Asleep
     Create Trainer    0x3D

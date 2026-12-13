@@ -31,10 +31,11 @@ void lesson_next_value(struct lesson *lesson)
 	*value = (*value + 1) % lesson_value_count(lesson->mode);
 }
 
+const uint8_t lesson_pixels[MODE_COUNT + VALUE_COUNT] = {7, 8, 6, 5, 4, 3, 2, 1, 0};
+
 unsigned int lesson_mode_pixel(const struct lesson *lesson)
 {
-	static const uint8_t pixels[] = {7, 8, 6, 5, 4, 3};
-	return pixels[lesson->mode];
+	return lesson_pixels[lesson->mode];
 }
 
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next)
@@ -52,7 +53,8 @@ bool lesson_output_changed(const struct lesson *previous, const struct lesson *n
 
 unsigned int lesson_value_pixel(const struct lesson *lesson)
 {
-	return lesson_is_xy_drift(lesson) ? 1 : 2 - lesson->value[lesson->mode];
+	unsigned int position = lesson_is_xy_drift(lesson) ? 1 : lesson->value[lesson->mode];
+	return lesson_pixels[MODE_COUNT + position];
 }
 
 static const unsigned int hz[] = {100, 1000, 10000};

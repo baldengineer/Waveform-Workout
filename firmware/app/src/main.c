@@ -11,7 +11,7 @@
 #include <zephyr/pm/device_runtime.h>
 
 #define PIXELS DT_ALIAS(led_strip)
-BUILD_ASSERT(DT_PROP(PIXELS, chain_length) == 9);
+BUILD_ASSERT(DT_PROP(PIXELS, chain_length) == ARRAY_SIZE(lesson_pixels));
 static const struct device *const pixels = DEVICE_DT_GET(PIXELS);
 static const struct device *const buttons = DEVICE_DT_GET(DT_PATH(buttons));
 static const struct gpio_dt_spec diagnostic = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
@@ -38,13 +38,14 @@ struct reply {
 };
 
 enum panel_action {
-	NEXT_MODE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS, SET_LED_TIMEOUT, SET_BOARD_ID
+	MODE_PRESS, MODE_RELEASE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS,
+	SET_LED_TIMEOUT, SET_BOARD_ID, RAINBOW
 };
 struct panel_event {
 	enum panel_action action;
 	uint8_t field;
 	uint8_t value;
-	int64_t pressed_at;
+	int64_t time_ms;
 	struct reply *reply;
 };
 K_MSGQ_DEFINE(events, sizeof(struct panel_event), 8, 4);
@@ -58,6 +59,7 @@ static int submit_edit(struct panel_event event)
 	struct reply reply;
 	event.reply = &reply;
 	k_sem_init(&reply.done, 0, 1);
+	event.time_ms = k_uptime_get();
 	k_msgq_put(&events, &event, K_FOREVER);
 	k_sem_take(&reply.done, K_FOREVER);
 	return reply.rc;
@@ -92,24 +94,44 @@ int trainer_set_board_id(uint8_t id)
 	return submit_edit((struct panel_event){ .action = SET_BOARD_ID, .value = id });
 }
 
+int trainer_rainbow(enum rainbow_action action)
+{
+	return submit_edit((struct panel_event){ .action = RAINBOW, .value = action });
+}
+
 static void on_key(struct input_event *event, void *context)
 {
 	ARG_UNUSED(context);
-	/* gpio-keys debounces both edges. A held key generates one press. */
-	if (event->type == INPUT_EV_KEY && event->value == 1 &&
-	    (event->code == INPUT_KEY_0 || event->code == INPUT_KEY_1)) {
-		struct panel_event press = {
-			.action = event->code == INPUT_KEY_0 ? NEXT_MODE : NEXT_VALUE,
-			.pressed_at = k_uptime_get(),
-		};
-		k_msgq_put(&events, &press, K_NO_WAIT);
+	if (event->type != INPUT_EV_KEY) {
+		return;
 	}
+	/* gpio-keys debounces both edges. Only MODE needs the release. */
+	struct panel_event key = { .time_ms = k_uptime_get() };
+	if (event->code == INPUT_KEY_0) {
+		key.action = event->value ? MODE_PRESS : MODE_RELEASE;
+	} else if (event->code == INPUT_KEY_1 && event->value == 1) {
+		key.action = NEXT_VALUE;
+	} else {
+		return;
+	}
+	k_msgq_put(&events, &key, K_NO_WAIT);
 }
 INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(DT_PATH(buttons)), on_key, NULL);
 
+static int send_frame(struct led_rgb *frame)
+{
+	int rc = pm_device_runtime_get(pixel_spi);
+	if (rc) {
+		return rc;
+	}
+	rc = led_strip_update_rgb(pixels, frame, ARRAY_SIZE(lesson_pixels));
+	int power_rc = pm_device_runtime_put(pixel_spi);
+	return rc ? rc : power_rc;
+}
+
 static int display(const struct lesson *lesson)
 {
-	struct led_rgb frame[DT_PROP(PIXELS, chain_length)] = {0};
+	struct led_rgb frame[ARRAY_SIZE(lesson_pixels)] = {0};
 	if (lesson) {
 		frame[lesson_mode_pixel(lesson)].g = 4;
 		struct led_rgb *value = &frame[lesson_value_pixel(lesson)];
@@ -119,30 +141,135 @@ static int display(const struct lesson *lesson)
 			value->g = 4;
 		}
 	}
-	int rc = pm_device_runtime_get(pixel_spi);
-	if (rc) {
-		return rc;
-	}
-	rc = led_strip_update_rgb(pixels, frame, ARRAY_SIZE(frame));
-	int power_rc = pm_device_runtime_put(pixel_spi);
-	return rc ? rc : power_rc;
+	return send_frame(frame);
 }
 
-/* A zero deadline means dark. Always-on LEDs have no scheduled wakeup. */
+#define RAINBOW_LEVEL 12
+#define RAINBOW_STEPS (6 * RAINBOW_LEVEL)
+#define RAINBOW_FRAME_MS 60
+
+/* One channel of a saturated hue wheel. Offset the others by a third of a turn. */
+static uint8_t rainbow_channel(unsigned int hue)
+{
+	hue %= RAINBOW_STEPS;
+	if (hue < RAINBOW_LEVEL) {
+		return hue;
+	}
+	if (hue < 3 * RAINBOW_LEVEL) {
+		return RAINBOW_LEVEL;
+	}
+	return hue < 4 * RAINBOW_LEVEL ? 4 * RAINBOW_LEVEL - hue : 0;
+}
+
+static int display_rainbow(unsigned int phase)
+{
+	struct led_rgb frame[ARRAY_SIZE(lesson_pixels)];
+	for (size_t i = 0; i < ARRAY_SIZE(frame); ++i) {
+		unsigned int hue = phase + i * RAINBOW_STEPS / ARRAY_SIZE(frame);
+		frame[lesson_pixels[i]] = (struct led_rgb){
+			.r = rainbow_channel(hue + RAINBOW_STEPS / 3),
+			.g = rainbow_channel(hue),
+			.b = rainbow_channel(hue + 2 * RAINBOW_STEPS / 3),
+		};
+	}
+	return send_frame(frame);
+}
+
+/* Zero means inactive. Always-on LEDs have no scheduled wakeup. */
 #define LED_ALWAYS_ON INT64_MAX
 #define OLED_TIMEOUT_MS 2000
+#define MODE_HOLD_MS 3000
+
+struct panel_state {
+	int64_t led_until;
+	int64_t oled_until;
+	int64_t hold_at;
+	int64_t frame_at;
+	uint8_t phase;
+	bool mode_edit; /* A short release may edit only if MODE was pressed while awake. */
+};
 
 static int64_t led_deadline(int64_t start, uint8_t seconds)
 {
 	return seconds ? start + seconds * MSEC_PER_SEC : LED_ALWAYS_ON;
 }
 
-static k_timeout_t panel_timeout(int64_t led_until, int64_t oled_until)
+static k_timeout_t panel_timeout(const struct panel_state *state)
 {
-	if (oled_until && (!led_until || oled_until < led_until)) {
-		return K_TIMEOUT_ABS_MS(oled_until);
+	int64_t next = INT64_MAX;
+	const int64_t deadlines[] = {
+		state->led_until, state->oled_until, state->hold_at, state->frame_at
+	};
+	for (size_t i = 0; i < ARRAY_SIZE(deadlines); ++i) {
+		if (deadlines[i] && deadlines[i] < next) {
+			next = deadlines[i];
+		}
 	}
-	return led_until && led_until != LED_ALWAYS_ON ? K_TIMEOUT_ABS_MS(led_until) : K_FOREVER;
+	return next == INT64_MAX ? K_FOREVER : K_TIMEOUT_ABS_MS(next);
+}
+
+static int advance_rainbow(struct panel_state *state, int64_t now)
+{
+	int rc = display_rainbow(state->phase);
+	state->frame_at = rc ? 0 : now + RAINBOW_FRAME_MS;
+	state->phase = (state->phase + 1) % RAINBOW_STEPS;
+	return rc;
+}
+
+static int control_rainbow(struct panel_state *state, enum rainbow_action action,
+			   const struct lesson *lesson)
+{
+	bool active = state->frame_at != 0;
+	bool enable = action == RAINBOW_TOGGLE ? !active : action == RAINBOW_ON;
+	if (action == RAINBOW_STATUS || enable == active) {
+		return active;
+	}
+	int64_t now = k_uptime_get();
+	if (!enable) {
+		int rc = display(now < state->led_until ? lesson : NULL);
+		if (!rc) {
+			state->frame_at = 0;
+		}
+		return rc;
+	}
+	state->phase = 0;
+	int rc = advance_rainbow(state, now);
+	return rc ? rc : 1;
+}
+
+static void finish_event(const struct panel_event *event, int rc)
+{
+	if (rc < 0) {
+		indicate_fault();
+	}
+	if (event->reply) {
+		event->reply->rc = rc;
+		k_sem_give(&event->reply->done);
+	}
+}
+
+/* Keep the regular indicator and OLED timers running underneath the animation. */
+static void service_timers(struct panel_state *state, int64_t now, const struct lesson *lesson)
+{
+	if (state->hold_at && now >= state->hold_at) {
+		state->hold_at = 0;
+		if (control_rainbow(state, RAINBOW_TOGGLE, lesson) < 0) {
+			indicate_fault();
+		}
+	}
+	if (state->led_until && now >= state->led_until) {
+		if (!state->frame_at && display(NULL)) {
+			indicate_fault();
+		}
+		state->led_until = 0;
+	}
+	if (IS_ENABLED(CONFIG_WORKOUT_OLED) && state->oled_until && now >= state->oled_until) {
+		oled_sleep();
+		state->oled_until = 0;
+	}
+	if (state->frame_at && now >= state->frame_at && advance_rainbow(state, now)) {
+		indicate_fault();
+	}
 }
 
 static int run_trainer(void)
@@ -161,51 +288,63 @@ static int run_trainer(void)
 		return rc;
 	}
 	const uint8_t boot_oled_address = panel.oled_address;
-	int64_t led_until = panel.led_timeout_s ? 0 : LED_ALWAYS_ON;
-	int64_t oled_until = 0;
-	if (led_until == LED_ALWAYS_ON && display(&lesson)) {
+	struct panel_state state = { .led_until = panel.led_timeout_s ? 0 : LED_ALWAYS_ON };
+	if (state.led_until == LED_ALWAYS_ON && display(&lesson)) {
 		indicate_fault();
 	}
 	bool outputs_running = true;
 	atomic_set(&accepting_edits, 1);
 	for (;;) {
 		struct panel_event event;
-		if (k_msgq_get(&events, &event, panel_timeout(led_until, oled_until)) != 0) {
-			int64_t now = k_uptime_get();
-			if (led_until && now >= led_until) {
-				if (display(NULL)) {
-					indicate_fault();
-				}
-				led_until = 0;
-			}
-			if (IS_ENABLED(CONFIG_WORKOUT_OLED) && oled_until && now >= oled_until) {
-				oled_sleep();
-				oled_until = 0;
-			}
+		bool received = k_msgq_get(&events, &event, panel_timeout(&state)) == 0;
+		/* Process deadlines in event order even if an OLED update delayed the loop. */
+		int64_t at = received ? event.time_ms : k_uptime_get();
+		service_timers(&state, at, &lesson);
+		if (!received) {
 			continue;
 		}
-		bool press = event.action == NEXT_MODE || event.action == NEXT_VALUE;
-		bool wake_only = press && event.pressed_at >= led_until;
-		bool wake_oled = press && event.pressed_at >= oled_until;
+		if (event.action == RAINBOW) {
+			finish_event(&event, control_rainbow(&state, event.value, &lesson));
+			continue;
+		}
+		if (event.action == MODE_RELEASE) {
+			if (!state.hold_at) {
+				continue; /* The hold already toggled the animation. */
+			}
+			state.hold_at = 0;
+			if (!state.mode_edit) {
+				continue;
+			}
+		}
+		bool press = event.action == MODE_PRESS || event.action == NEXT_VALUE;
+		bool wake_only = press && at >= state.led_until;
+		bool wake_oled = press && at >= state.oled_until;
 		uint8_t previous_timeout = panel.led_timeout_s;
+		if (event.action == MODE_PRESS) {
+			/* Wake immediately, but defer the row edit until a short release. */
+			state.hold_at = at + MODE_HOLD_MS;
+			state.mode_edit = !wake_only;
+		}
 		if (press) {
-			led_until = led_deadline(event.pressed_at, panel.led_timeout_s);
+			state.led_until = led_deadline(at, panel.led_timeout_s);
 			if (IS_ENABLED(CONFIG_WORKOUT_OLED)) {
-				oled_until = event.pressed_at + OLED_TIMEOUT_MS;
+				state.oled_until = at + OLED_TIMEOUT_MS;
 			}
 		}
 		rc = 0;
-		if (!wake_only) {
+		if (!wake_only && event.action != MODE_PRESS) {
 			struct lesson next = lesson;
 			struct panel_settings next_panel = panel;
 			switch (event.action) {
-			case NEXT_MODE: lesson_next_mode(&next); break;
+			case MODE_RELEASE: lesson_next_mode(&next); break;
 			case NEXT_VALUE: lesson_next_value(&next); break;
 			case SET_MODE: next.mode = event.value; break;
 			case SET_VALUE: next.value[event.field] = event.value; break;
 			case SET_OLED_ADDRESS: next_panel.oled_address = event.value; break;
 			case SET_LED_TIMEOUT: next_panel.led_timeout_s = event.value; break;
 			case SET_BOARD_ID: next_panel.board_id = event.value; break;
+			case MODE_PRESS:
+			case RAINBOW: break; /* Handled above. */
 			}
 			if (!outputs_running || lesson_output_changed(&lesson, &next)) {
 				rc = outputs_apply(&next);
@@ -222,28 +361,23 @@ static int run_trainer(void)
 		/* A timed setting restarts the countdown only if the LEDs are lit. */
 		int64_t now = k_uptime_get();
 		if (panel.led_timeout_s != previous_timeout &&
-		    (!panel.led_timeout_s || now < led_until)) {
-			led_until = led_deadline(now, panel.led_timeout_s);
+		    (!panel.led_timeout_s || now < state.led_until)) {
+			state.led_until = led_deadline(now, panel.led_timeout_s);
 		}
-		if (now < led_until) {
+		if (!state.frame_at && now < state.led_until &&
+		    (event.action != MODE_PRESS || wake_only)) {
 			int led_rc = display(&lesson);
 			if (!rc) {
 				rc = led_rc;
 			}
 		}
-		if (IS_ENABLED(CONFIG_WORKOUT_OLED) && now < oled_until) {
+		if (IS_ENABLED(CONFIG_WORKOUT_OLED) && now < state.oled_until) {
 			if (wake_oled) {
 				oled_wake(boot_oled_address);
 			}
 			oled_show(&lesson);
 		}
-		if (rc) {
-			indicate_fault();
-		}
-		if (event.reply) {
-			event.reply->rc = rc;
-			k_sem_give(&event.reply->done);
-		}
+		finish_event(&event, rc);
 	}
 }
 
