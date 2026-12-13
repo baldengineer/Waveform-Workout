@@ -38,7 +38,12 @@ Flash from that workspace with `west flash -d build/trainer`. OpenOCD is the def
 
 ## Command-line shell over J-Link RTT
 
-For a trainer already running the RTT firmware, power the board separately, connect the J-Link to J3 and close any application using the probe. The default USB build above uses a different shell transport.
+Power the board separately, connect the J-Link to J3 and close any application using the probe. If you already have the RTT firmware, skip the build and flash steps. Otherwise, from the same Zephyr workspace as above, select the [RTT configuration](app/rtt.conf) in place of the default USB shell configuration.
+
+```powershell
+west build -b waveform_workout -d build/trainer-rtt app -- "-DCONF_FILE=rtt.conf"
+west flash -d build/trainer-rtt -r jlink
+```
 
 From the project root, run the following command in PowerShell with Python 3.9 or newer and SEGGER J-Link Commander installed.
 
