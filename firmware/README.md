@@ -36,6 +36,24 @@ On subsequent builds, run the final command from the same workspace with `$board
 
 Flash from that workspace with `west flash -d build/trainer`. OpenOCD is the default runner. The target also provides `stm32cubeprogrammer` and `jlink` runners. The board has no wired UART console.
 
+## Command-line shell over J-Link RTT
+
+For a trainer already running the RTT firmware, power the board separately, connect the J-Link to J3 and close any application using the probe. The default USB build above uses a different shell transport.
+
+From the project root, run the following command in PowerShell with Python 3.9 or newer and SEGGER J-Link Commander installed.
+
+```powershell
+py scripts\rtt.py
+```
+
+At the `trainer:~$` prompt, try `trainer settings show`, `kernel uptime` or `help`. Type `exit` or press Ctrl+C to release the probe. You can also run one command and disconnect automatically.
+
+```powershell
+py scripts\rtt.py trainer settings show
+```
+
+The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
+
 ## USB serial shell
 
 The trainer and filter diagnostic include Zephyr's interactive shell over native USB CDC ACM. After flashing, power the board through SW1 and JP1 and connect a USB data cable. Open the new serial port in a terminal such as PuTTY, with 115200 baud, 8 data bits, no parity, one stop bit, and hardware flow control off. CDC ACM does not use the baud rate to time USB transfers. Press Enter to display the `trainer:~$` prompt.
