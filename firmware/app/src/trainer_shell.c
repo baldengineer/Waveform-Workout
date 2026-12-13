@@ -37,6 +37,9 @@ static int print_settings(const struct shell *sh, const char *field)
 	if (!field || strcmp(field, "led_timeout") == 0) {
 		print_led_timeout(sh, "", panel.led_timeout_s);
 	}
+	if (!field || strcmp(field, "board_id") == 0) {
+		shell_print(sh, "board_id %u", (unsigned int)panel.board_id);
+	}
 	for (int i = 0; i < MODE_COUNT; ++i) {
 		if (!field || strcmp(field, lesson_mode_names[i]) == 0) {
 			shell_print(sh, "%s %s", lesson_mode_names[i],
@@ -61,19 +64,40 @@ static int lookup(const char *name, const char *const names[], int count, bool i
 	return -1;
 }
 
+static bool decimal_byte(const char *arg, uint8_t *value)
+{
+	int err = 0;
+	unsigned long number = shell_strtoul(arg, 10, &err);
+	if (err || *arg < '0' || *arg > '9' || number > UINT8_MAX) {
+		return false;
+	}
+	*value = number;
+	return true;
+}
+
 static int set_setting(const struct shell *sh, const char *key, const char *arg, bool ignore_case)
 {
-	if (strcmp(key, "led_timeout") == 0) {
-		int err = 0;
-		unsigned long seconds = 0;
-		if (strcasecmp(arg, "off") != 0) {
-			seconds = shell_strtoul(arg, 10, &err);
-			if (err || *arg < '0' || *arg > '9' || seconds > UINT8_MAX) {
-				shell_error(sh, "Use led_timeout 1-255 (seconds) or off (0)");
-				return -EINVAL;
-			}
+	if (strcmp(key, "board_id") == 0) {
+		uint8_t id;
+		if (!decimal_byte(arg, &id)) {
+			shell_error(sh, "Use board_id 1-255 (decimal) or 0 for unassigned");
+			return -EINVAL;
 		}
-		err = trainer_set_led_timeout(seconds);
+		int err = trainer_set_board_id(id);
+		if (err) {
+			shell_error(sh, "Update failed (%d). Use trainer settings show to read EEPROM.", err);
+		} else {
+			shell_print(sh, "Saved board_id %u", (unsigned int)id);
+		}
+		return err;
+	}
+	if (strcmp(key, "led_timeout") == 0) {
+		uint8_t seconds = 0;
+		if (strcasecmp(arg, "off") != 0 && !decimal_byte(arg, &seconds)) {
+			shell_error(sh, "Use led_timeout 1-255 (seconds) or off (0)");
+			return -EINVAL;
+		}
+		int err = trainer_set_led_timeout(seconds);
 		if (err) {
 			shell_error(sh, "Update failed (%d). Use trainer settings show to read EEPROM.", err);
 		} else {
@@ -103,7 +127,7 @@ static int set_setting(const struct shell *sh, const char *key, const char *arg,
 		field = lookup(key, lesson_mode_names, MODE_COUNT, false);
 		if (field < 0) {
 			shell_error(sh, "Use mode, shape, amp, freq, dc, xy, trig, "
-				    "oled_addr or led_timeout");
+				    "oled_addr, led_timeout or board_id");
 			return -EINVAL;
 		}
 		names = lesson_value_names[field];
@@ -150,6 +174,7 @@ SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", c
 SHELL_CMD_ARG_REGISTER(oled_addr, NULL, "OLED on next boot [0x3C|0x3D]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(led_timeout, NULL,
 		       "MODE/VALUE LED sleep [1-255 seconds|off or 0 for always on]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(board_id, NULL, "Board ID [1-255 decimal|0 for unassigned]", cmd_field, 1, 1);
 
 SHELL_STATIC_SUBCMD_SET_CREATE(settings_commands,
 	SHELL_CMD_ARG(show, NULL, "Read the saved EEPROM preset.", cmd_show, 1, 0),

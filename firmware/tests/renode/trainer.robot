@@ -183,9 +183,10 @@ Legacy Preset Upgrades And Sequence Wraps
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    oled_addr 0x3D
     Wait For Line On Uart    led_timeout 2
+    Wait For Line On Uart    board_id 0
     Press Key    12    shape triangle
     ${header}=    Execute Command    sysbus ReadWord 0x08080010
-    Should Be Equal As Integers    ${header}    0x0003
+    Should Be Equal As Integers    ${header}    0x0004
     Reset Trainer    shape triangle
 
 Version Two Preset Keeps OLED Address And Gains Checksummed LED Timeout
@@ -208,11 +209,63 @@ Version Two Preset Keeps OLED Address And Gains Checksummed LED Timeout
     Write Line To Uart    show
     Wait For Line On Uart    oled_addr 0x3C
     Wait For Line On Uart    led_timeout 255
+    Wait For Line On Uart    board_id 0
     # Corrupt only the timeout in slot 1. Boot should fall back to slot 0.
     Execute Command    sysbus WriteByte 0x0808001A 0
     Reset Trainer    shape square
     Write Line To Uart    led_timeout
     Wait For Line On Uart    led_timeout 2
+
+Version Three Preset Keeps Panel Settings And Gains Checksummed Board ID
+    Create Trainer
+    # Version 3, sequence 1, square wave, OLED 0x3C, timeout 7, CRC-8/CCITT 0xDA.
+    Execute Command    sysbus WriteDoubleWord 0x08080000 0x01000103
+    Execute Command    sysbus WriteDoubleWord 0x08080004 0x00000102
+    Execute Command    sysbus WriteDoubleWord 0x08080008 0xDA073C00
+    Execute Command    sysbus WriteByte 0x0808000C 0xA5
+    Boot Trainer    shape square
+    Write Line To Uart    board_id
+    Wait For Line On Uart    board_id 0
+    Write Line To Uart    trainer settings set board_id 255
+    Wait For Line On Uart    Saved board_id 255
+    Reset Trainer    shape square
+    Write Line To Uart    show
+    Wait For Line On Uart    oled_addr 0x3C
+    Wait For Line On Uart    led_timeout 7
+    Wait For Line On Uart    board_id 255
+    # Change only the ID in slot 1. Its CRC should force fallback to version 3.
+    Execute Command    sysbus WriteByte 0x08080019 254
+    Reset Trainer    shape square
+    Write Line To Uart    board_id
+    Wait For Line On Uart    board_id 0
+
+Board ID Survives Button Edits And Can Be Cleared
+    Create Trainer
+    Boot Trainer    shape sine
+    Write Line To Uart    board_id
+    Wait For Line On Uart    board_id 0
+    FOR    ${command}    IN    board_id 1    trainer settings set board_id 1
+        Write Line To Uart    ${command}
+        Wait For Line On Uart    Saved board_id 1
+    END
+    FOR    ${invalid}    IN    -1    +1    256    1x    0x10
+        Write Line To Uart    board_id ${invalid}
+        Wait For Line On Uart    Use board_id
+    END
+    # Repeated and invalid IDs must leave the second slot untouched.
+    ${header}=    Execute Command    sysbus ReadWord 0x08080010
+    Should Be Equal As Integers    ${header}    0
+    Check Test Counter    test_playback_requests    1
+    Tap Key    12
+    Press Key    12    shape square
+    Reset Trainer    shape square
+    Write Line To Uart    trainer settings show
+    Wait For Line On Uart    board_id 1
+    Write Line To Uart    board_id 0
+    Wait For Line On Uart    Saved board_id 0
+    Reset Trainer    shape square
+    Write Line To Uart    board_id
+    Wait For Line On Uart    board_id 0
 
 MODE Selects Amplitude And Shell Edits Persist
     Create Trainer

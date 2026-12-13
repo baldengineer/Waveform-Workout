@@ -37,7 +37,9 @@ struct reply {
 	int rc;
 };
 
-enum panel_action { NEXT_MODE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS, SET_LED_TIMEOUT };
+enum panel_action {
+	NEXT_MODE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS, SET_LED_TIMEOUT, SET_BOARD_ID
+};
 struct panel_event {
 	enum panel_action action;
 	uint8_t field;
@@ -83,6 +85,11 @@ int trainer_set_oled_address(uint8_t address)
 int trainer_set_led_timeout(uint8_t seconds)
 {
 	return submit_edit((struct panel_event){ .action = SET_LED_TIMEOUT, .value = seconds });
+}
+
+int trainer_set_board_id(uint8_t id)
+{
+	return submit_edit((struct panel_event){ .action = SET_BOARD_ID, .value = id });
 }
 
 static void on_key(struct input_event *event, void *context)
@@ -198,6 +205,7 @@ static int run_trainer(void)
 			case SET_VALUE: next.value[event.field] = event.value; break;
 			case SET_OLED_ADDRESS: next_panel.oled_address = event.value; break;
 			case SET_LED_TIMEOUT: next_panel.led_timeout_s = event.value; break;
+			case SET_BOARD_ID: next_panel.board_id = event.value; break;
 			}
 			if (!outputs_running || lesson_output_changed(&lesson, &next)) {
 				rc = outputs_apply(&next);

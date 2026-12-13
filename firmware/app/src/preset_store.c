@@ -6,34 +6,48 @@
 
 /* Two independent 16-byte slots at EEPROM offset zero. Byte fields keep the
  * format independent of compiler enum size, struct padding and endianness.
- * The commit byte lives in its own STM32 EEPROM word.
+ * V4 uses bit 7 of mode to select the alternate OLED address, freeing byte 9
+ * for the board ID. The commit byte stays in its own STM32 EEPROM word.
  */
 struct preset_record {
 	uint8_t version;
 	uint8_t sequence;
 	uint8_t mode;
 	uint8_t value[6];
-	uint8_t oled_address; /* Occupies the original v1 CRC byte. */
-	uint8_t led_timeout_s; /* Occupies the v2 CRC byte. */
+	union {
+		uint8_t board_id;
+		uint8_t legacy_oled_address; /* v2 and v3, CRC in v1 */
+	};
+	uint8_t led_timeout_s; /* CRC in v2 */
 	uint8_t crc;
 	uint8_t committed;
 	uint8_t padding[3];
 };
 
-enum { FORMAT_VERSION = 3, COMMITTED = 0xa5 };
+enum { FORMAT_VERSION = 4, OLED_LOW_FLAG = 0x80, COMMITTED = 0xa5 };
 #define EEPROM_NODE DT_NODELABEL(eeprom)
 static const struct device *const storage = DEVICE_DT_GET(EEPROM_NODE);
 BUILD_ASSERT(MODE_COUNT == 6 && sizeof(struct preset_record) == 16);
+BUILD_ASSERT(offsetof(struct preset_record, committed) == 12);
 BUILD_ASSERT(DT_REG_SIZE(EEPROM_NODE) >= 2 * sizeof(struct preset_record));
-
-static uint8_t checksum(const struct preset_record *record)
-{
-	return crc8_ccitt(0, (const uint8_t *)record, offsetof(struct preset_record, crc));
-}
 
 static bool decode(struct preset_record *record)
 {
-	if (record->committed != COMMITTED || record->mode >= MODE_COUNT) {
+	if (record->committed != COMMITTED || !record->version || record->version > FORMAT_VERSION) {
+		return false;
+	}
+	size_t crc_offset = offsetof(struct preset_record, crc);
+	if (record->version == 1) {
+		crc_offset = offsetof(struct preset_record, legacy_oled_address);
+	} else if (record->version == 2) {
+		crc_offset = offsetof(struct preset_record, led_timeout_s);
+	}
+	const uint8_t *bytes = (const uint8_t *)record;
+	if (crc8_ccitt(0, bytes, crc_offset) != bytes[crc_offset]) {
+		return false;
+	}
+	uint8_t mode = record->version < 4 ? record->mode : record->mode & ~OLED_LOW_FLAG;
+	if (mode >= MODE_COUNT) {
 		return false;
 	}
 	for (size_t i = 0; i < MODE_COUNT; ++i) {
@@ -42,23 +56,21 @@ static bool decode(struct preset_record *record)
 			return false;
 		}
 	}
-	if (record->version == 1) {
-		uint8_t old_crc = crc8_ccitt(0, record, offsetof(struct preset_record, oled_address));
-		if (old_crc != record->oled_address) {
+	/* Normalize older settings in RAM only, retaining the version until a save. */
+	if (record->version < 4) {
+		uint8_t address = record->version == 1 ? OLED_ADDRESS_DEFAULT :
+				  record->legacy_oled_address;
+		if (!oled_address_valid(address)) {
 			return false;
 		}
-		record->oled_address = OLED_ADDRESS_DEFAULT;
-	} else if (!oled_address_valid(record->oled_address)) {
-		return false;
-	} else if (record->version == 2) {
-		uint8_t old_crc = crc8_ccitt(0, record, offsetof(struct preset_record, led_timeout_s));
-		if (old_crc != record->led_timeout_s) {
-			return false;
+		if (address == OLED_ADDRESS_LOW) {
+			record->mode |= OLED_LOW_FLAG;
 		}
-	} else {
-		return record->version == FORMAT_VERSION && record->crc == checksum(record);
+		record->board_id = 0;
 	}
-	record->led_timeout_s = LED_TIMEOUT_DEFAULT_S;
+	if (record->version < 3) {
+		record->led_timeout_s = LED_TIMEOUT_DEFAULT_S;
+	}
 	return true;
 }
 
@@ -92,9 +104,10 @@ int preset_load(struct lesson *lesson, struct panel_settings *panel)
 	if (slot < 0) {
 		return slot;
 	}
-	lesson->mode = record.mode;
-	panel->oled_address = record.oled_address;
+	lesson->mode = record.mode & ~OLED_LOW_FLAG;
+	panel->oled_address = record.mode & OLED_LOW_FLAG ? OLED_ADDRESS_LOW : OLED_ADDRESS_DEFAULT;
 	panel->led_timeout_s = record.led_timeout_s;
+	panel->board_id = record.board_id;
 	memcpy(lesson->value, record.value, sizeof(record.value));
 	return 0;
 }
@@ -109,8 +122,9 @@ int preset_save(const struct lesson *lesson, const struct panel_settings *panel)
 	if (slot < 0 && slot != -ENOENT) {
 		return slot;
 	}
-	if (slot >= 0 && record.version == FORMAT_VERSION && record.mode == lesson->mode &&
-	    record.oled_address == panel->oled_address &&
+	uint8_t mode = lesson->mode | (panel->oled_address == OLED_ADDRESS_LOW ? OLED_LOW_FLAG : 0);
+	if (slot >= 0 && record.version == FORMAT_VERSION && record.mode == mode &&
+	    record.board_id == panel->board_id &&
 	    record.led_timeout_s == panel->led_timeout_s &&
 	    memcmp(record.value, lesson->value, sizeof(record.value)) == 0) {
 		return 0;
@@ -119,11 +133,11 @@ int preset_save(const struct lesson *lesson, const struct panel_settings *panel)
 	int offset = target_slot * sizeof(record);
 	record.sequence++;
 	record.version = FORMAT_VERSION;
-	record.oled_address = panel->oled_address;
+	record.board_id = panel->board_id;
 	record.led_timeout_s = panel->led_timeout_s;
-	record.mode = lesson->mode;
+	record.mode = mode;
 	memcpy(record.value, lesson->value, sizeof(record.value));
-	record.crc = checksum(&record);
+	record.crc = crc8_ccitt(0, (const uint8_t *)&record, offsetof(struct preset_record, crc));
 
 	const int marker = offset + offsetof(struct preset_record, committed);
 	uint8_t flag = 0;

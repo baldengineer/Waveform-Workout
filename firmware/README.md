@@ -51,7 +51,7 @@ From the project root, run the following command in PowerShell with Python 3.9 o
 py scripts\rtt.py
 ```
 
-At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`led_timeout`](#mode-and-value-leds) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
+At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`board_id`](#board-id) and [`led_timeout`](#mode-and-value-leds) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
 
 You can also run a single command from PowerShell. This example reads the preset and frequency, then selects a 10 kHz square wave and makes frequency the active row.
 
@@ -63,7 +63,7 @@ py scripts\rtt.py freq 10kHz
 py scripts\rtt.py mode freq
 ```
 
-The Python launcher accepts either case and uses the long-form commands for compatibility with older RTT images. Run `py scripts\rtt.py --help` to list all values without connecting. The current trainer firmware also handles the [short commands](#saved-settings) directly in any RTT or USB terminal.
+The Python launcher accepts either case for its shortcuts and uses the long-form commands for compatibility with older RTT images. Run `py scripts\rtt.py --help` to list those shortcuts without connecting. Use lowercase for commands passed directly to the firmware, such as `py scripts\rtt.py board_id 1`. The current trainer firmware also handles the [short commands](#saved-settings) directly in any RTT or USB terminal.
 
 The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
 
@@ -109,7 +109,9 @@ trainer settings set mode xy
 
 ## Saved settings
 
-The trainer restores the active mode, the value of each row, the OLED address and the LED timeout from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save. Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. Older presets keep their waveform settings and any saved OLED address, with a two-second LED timeout. The next save upgrades the record. With no valid record, the trainer uses the factory settings below.
+The trainer restores the active mode, the value of each row, the OLED address, the LED timeout and the board ID from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save.
+
+Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. The trainer reads versions 1–3 with an unassigned board ID and preserves all previously saved settings. The next save upgrades the record to version 4. Missing fields and boards without a valid record use the factory settings below.
 
 In the trainer firmware, `show` prints the full saved preset. Enter a lowercase field name to read it, or add a value to set it. Short commands accept values in either case. For example, at the Zephyr prompt over USB or RTT, try the following commands.
 
@@ -134,8 +136,20 @@ The last command prints `freq 10kHz`. Editing an inactive row preserves the acti
 | `trig` | `rare-pulse`, `pulse-width`, `missing` | `rare-pulse` |
 | `oled_addr` (shell only) | `0x3C`, `0x3D` | `0x3D` |
 | `led_timeout` (shell only) | `1`–`255` seconds, `off` or `0` for always on | `2` |
+| `board_id` (shell only) | Decimal `1`–`255`, or `0` for unassigned | `0` |
 
 To check persistence, run the example commands, press reset, and run `trainer settings show` again. The scope should still show a 10 kHz square wave. Wake the panel, press VALUE in the frequency row, then power-cycle the board to check that the buttons also save the new 100 Hz selection. The separate filter diagnostic ignores trainer settings.
+
+### Board ID
+
+At the Zephyr prompt over USB or RTT, assign board 1 and read it back with these commands.
+
+```text
+board_id 1
+board_id
+```
+
+The shell confirms `Saved board_id 1` and then prints `board_id 1`. The long forms are `trainer settings set board_id 1` and `trainer settings show`. Use `board_id 0` to clear the assignment. The ID survives reset and changes to other settings. It leaves the USB serial number and waveform playback unchanged.
 
 ### MODE and VALUE LEDs
 

@@ -9,10 +9,11 @@ enum { OLED_ADDRESS_LOW = 0x3c, OLED_ADDRESS_DEFAULT = 0x3d, LED_TIMEOUT_DEFAULT
 struct panel_settings {
 	uint8_t oled_address;
 	uint8_t led_timeout_s; /* Zero keeps the mode and value LEDs on. */
+	uint8_t board_id; /* Zero means unassigned. */
 };
 
 #define PANEL_SETTINGS_DEFAULT \
-	{ .oled_address = OLED_ADDRESS_DEFAULT, .led_timeout_s = LED_TIMEOUT_DEFAULT_S }
+	{ .oled_address = OLED_ADDRESS_DEFAULT, .led_timeout_s = LED_TIMEOUT_DEFAULT_S, .board_id = 0 }
 
 static inline bool oled_address_valid(uint8_t address)
 {
