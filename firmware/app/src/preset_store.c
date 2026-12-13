@@ -105,7 +105,8 @@ int preset_save(const struct lesson *lesson, uint8_t oled_address)
 	    memcmp(record.value, lesson->value, sizeof(record.value)) == 0) {
 		return 0;
 	}
-	int offset = (slot == 0) ? sizeof(record) : 0;
+	int target_slot = (slot == 0) ? 1 : 0;
+	int offset = target_slot * sizeof(record);
 	record.sequence++;
 	record.version = FORMAT_VERSION;
 	record.oled_address = oled_address;
@@ -123,5 +124,21 @@ int preset_save(const struct lesson *lesson, uint8_t oled_address)
 		flag = COMMITTED;
 		rc = eeprom_write(storage, marker, &flag, 1);
 	}
-	return rc;
+	if (rc) {
+		return rc;
+	}
+
+	/* Confirm that a boot would select the new record, including its sequence
+	 * and checksum. Reserved bytes and padding aren't part of the payload.
+	 */
+	struct preset_record saved;
+	int selected = latest(&saved);
+	if (selected < 0) {
+		return selected;
+	}
+	if (selected != target_slot ||
+	    memcmp(&saved, &record, offsetof(struct preset_record, reserved)) != 0) {
+		return -EIO;
+	}
+	return 0;
 }

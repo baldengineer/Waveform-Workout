@@ -9,6 +9,7 @@ Run the front panel, settings store, shell, optional OLED, and USB power monitor
 | Bad checksum | Change the newest record's shape byte while retaining its commit marker. | Reset restores the older square preset. |
 | Legacy format and sequence wrap | Seed a version 1 square preset at sequence 255 and press VALUE. | The old preset loads with OLED address 0x3D. The new slot uses version 2 and sequence 0. Reset selects triangle. |
 | MODE and shell | Press and release PB14, read settings, then set amplitude through the shell. | MODE selects amplitude. After reset the playback request specifies 500 mVpp. |
+| Native shell shortcuts | Read and set all eight fields, try an invalid frequency, then reset and mix short and long commands. | Both syntaxes read the same saved preset, including XY drift and the alternate OLED address. Invalid input preserves the previous value. |
 | Empty J6 | Boot and run `i2c_scan` with no I²C target, then press VALUE. | The scan reports zero devices, PB5 releases the active-low rail enable, and the panel advances to square. |
 | Default OLED | Connect an I²C target at 0x3D. | The target receives the SSD1306 display-on command, the scan finds only 0x3D, and J6 stays enabled. |
 | Alternate OLED | Connect the target at 0x3C, save its address through the shell, then reset. | J6 is off at boot. After reset, the wake press sends display-on to the saved address, and the scan finds only 0x3C. |
@@ -63,4 +64,4 @@ The indicator test attaches a capture peripheral to SPI2, checks every byte of e
 
 On the boards, measure TIM6/DMA dual-DAC playback, TIM2/TIM21 pulse alignment, filter response under load, pixel timing, and supply current during idle. Check native USB enumeration and reconnects, visible OLED output, and J6 rail voltage. The EEPROM fault cases exercise recovery from injected record contents. Physical power-loss timing needs a bench test.
 
-All 19 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-11-28. The captured VALUE frame went dark after 1,999 ms of emulated time.
+All 21 cases passed on Windows with Zephyr 4.5.0 and Renode 1.17.1 on 2026-12-12. The captured VALUE frame went dark after 2,000 ms of emulated time.

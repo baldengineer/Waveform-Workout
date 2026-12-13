@@ -63,7 +63,7 @@ py scripts\rtt.py freq 10kHz
 py scripts\rtt.py mode freq
 ```
 
-The shortcuts accept either case. They skip unchanged values and verify each change by reading the saved preset back from EEPROM. Only `mode` changes the active row. An `oled_addr` change takes effect at the next boot. Run `py scripts\rtt.py --help` to list all values without connecting. The launcher also passes through full Zephyr commands such as `kernel uptime` and `trainer settings show`.
+The Python launcher accepts either case and uses the long-form commands for compatibility with older RTT images. Run `py scripts\rtt.py --help` to list all values without connecting. The current trainer firmware also handles the [short commands](#saved-settings) directly in any RTT or USB terminal.
 
 The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
 
@@ -109,16 +109,19 @@ trainer settings set mode xy
 
 ## Saved settings
 
-The trainer restores the active mode, the value of each row, and the OLED address from the STM32's internal data EEPROM. Button edits and USB shell edits save immediately. Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. Older firmware presets retain their waveform settings and start with OLED address `0x3D`. The next save upgrades the record. With no valid record, the trainer uses the factory settings below.
+The trainer restores the active mode, the value of each row, and the OLED address from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save. Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. Older firmware presets retain their waveform settings and start with OLED address `0x3D`. The next save upgrades the record. With no valid record, the trainer uses the factory settings below.
+
+In the trainer firmware, `show` prints the full saved preset. Enter a lowercase field name to read it, or add a value to set it. Short commands accept values in either case. For example, at the Zephyr prompt over USB or RTT, try the following commands.
 
 ```text
-trainer settings show
-trainer settings set shape square
-trainer settings set freq 10kHz
-trainer settings set mode freq
+show
+shape square
+freq 10khz
+mode freq
+freq
 ```
 
-`show` reads EEPROM. `set` changes one field and saves the full selection. Editing an inactive row preserves the active mode. Field names and values are case-sensitive.
+The last command prints `freq 10kHz`. Editing an inactive row preserves the active mode. Only `mode` selects a different row. An `oled_addr` change takes effect on the next boot. The existing `trainer settings show` and `trainer settings set <field> <value>` commands still work with their original spelling and case.
 
 | Field | Accepted values in button order | Factory setting |
 | --- | --- | --- |

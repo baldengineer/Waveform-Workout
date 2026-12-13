@@ -196,6 +196,42 @@ MODE Selects Amplitude And Shell Edits Persist
     Wait For Line On Uart    Saved amp 500mVpp
     Reset Trainer    amp 500mVpp
 
+Native Shell Shortcuts Share The Saved Trainer Preset
+    Create Trainer
+    Boot Trainer    shape sine
+    Write Line To Uart    freq
+    Wait For Line On Uart    freq 1kHz
+    FOR    ${field}    ${input}    ${expected}    IN
+    ...    mode     xy         xy
+    ...    shape    triangle   triangle
+    ...    amp      500mvpp    500mVpp
+    ...    freq     10khz      10kHz
+    ...    dc       500mv      500mV
+    ...    xy       drift      drift
+    ...    trig     missing    missing
+        Write Line To Uart    ${field} ${input}
+        Wait For Line On Uart    Saved ${field} ${expected}
+        Write Line To Uart    ${field}
+        Wait For Line On Uart    ${field} ${expected}
+    END
+    Write Line To Uart    oled_addr 0x3c
+    Wait For Line On Uart    Saved oled_addr 0x3C for next boot
+    Write Line To Uart    oled_addr
+    Wait For Line On Uart    oled_addr 0x3C
+    Write Line To Uart    freq 123Hz
+    Wait For Line On Uart    Valid values for freq
+    Reset Trainer    xy drift
+    Write Line To Uart    trainer settings show
+    Wait For Line On Uart    mode xy
+    Wait For Line On Uart    oled_addr 0x3C
+    Wait For Line On Uart    freq 10kHz
+    Write Line To Uart    trainer settings set shape square
+    Wait For Line On Uart    Saved shape square
+    Write Line To Uart    show
+    Wait For Line On Uart    mode xy
+    Wait For Line On Uart    shape square
+    Wait For Line On Uart    trig missing
+
 Missing OLED Releases J6 And Allows Panel Edits
     Create Trainer
     Boot Trainer    shape sine
