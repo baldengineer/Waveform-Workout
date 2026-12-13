@@ -51,6 +51,28 @@ def parse_snapshot(reply):
     return saved
 
 
+def apply_settings(command, changes):
+    """Write differences over either shell, select the mode last and verify EEPROM."""
+    _validate(changes)
+    current = parse_snapshot(command("trainer settings show"))
+    expected = {**current, **changes}
+    saved = []
+    for field in VALUES:
+        value = expected[field]
+        if value == current[field]:
+            continue
+        reply = command(f"trainer settings set {field} {value}")
+        ack = f"Saved {field} {value}"
+        if field == "oled_addr":
+            ack += " for next boot"
+        if ack not in (line.strip() for line in reply.splitlines()):
+            raise RuntimeError(f"Trainer did not confirm {field}: {reply}")
+        saved.append(ack)
+    if changes and parse_snapshot(command("trainer settings show")) != expected:
+        raise RuntimeError(f"EEPROM readback differs from requested preset {expected}")
+    return saved
+
+
 class Trainer:
     def __init__(self, connection, serial_number):
         self._connection = connection
@@ -82,22 +104,7 @@ class Trainer:
         return parse_snapshot(self.command("trainer settings show"))
 
     def apply(self, changes):
-        """Write differences, select the mode last, verify the entire preset."""
-        _validate(changes)
-        current = self.snapshot()
-        expected = {**current, **changes}
-        for field in VALUES:
-            value = expected[field]
-            if value == current[field]:
-                continue
-            reply = self.command(f"trainer settings set {field} {value}")
-            ack = f"Saved {field} {value}"
-            if field == "oled_addr":
-                ack += " for next boot"
-            if ack not in (line.strip() for line in reply.splitlines()):
-                raise RuntimeError(f"Trainer did not confirm {field}: {reply}")
-        if changes and self.snapshot() != expected:
-            raise RuntimeError(f"EEPROM readback differs from requested preset {expected}")
+        apply_settings(self.command, changes)
 
     def restore(self, saved):
         _validate(saved, complete=True)

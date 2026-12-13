@@ -51,11 +51,19 @@ From the project root, run the following command in PowerShell with Python 3.9 o
 py scripts\rtt.py
 ```
 
-At the `trainer:~$` prompt, try `trainer settings show`, `kernel uptime` or `help`. Type `exit` or press Ctrl+C to release the probe. You can also run one command and disconnect automatically.
+At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
+
+You can also run a single command from PowerShell. This example reads the preset and frequency, then selects a 10 kHz square wave and makes frequency the active row.
 
 ```powershell
-py scripts\rtt.py trainer settings show
+py scripts\rtt.py show
+py scripts\rtt.py freq
+py scripts\rtt.py shape square
+py scripts\rtt.py freq 10kHz
+py scripts\rtt.py mode freq
 ```
+
+The shortcuts accept either case. They skip unchanged values and verify each change by reading the saved preset back from EEPROM. Only `mode` changes the active row. An `oled_addr` change takes effect at the next boot. Run `py scripts\rtt.py --help` to list all values without connecting. The launcher also passes through full Zephyr commands such as `kernel uptime` and `trainer settings show`.
 
 The [launcher](../scripts/rtt.py) starts Commander in the background and finds the RTT control block in SRAM. To select a probe, put `--serial <J-Link serial number>` before the command. Input uses local line editing and sends up to 62 printable ASCII characters on Enter. The trainer's tab completion is available only with a character-at-a-time terminal.
 

@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from functools import partial
 import os
 from pathlib import Path
 import shutil
@@ -12,7 +13,57 @@ import tempfile
 import time
 
 
-PROMPT = b"trainer:~$ "
+if __package__:
+    from .bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot
+else:  # Direct launch with py scripts/rtt.py
+    from bringup.trainer import PROMPT, VALUES, apply_settings, parse_snapshot
+
+
+def settings_help():
+    lines = [
+        "Use show to read all settings, a field to read it, or a field and value to save it.",
+        "For example, freq reads the frequency and freq 10kHz sets it.",
+        "",
+    ]
+    for field in ("mode", *VALUES["mode"], "oled_addr"):
+        lines.append(f"  {field:10} {'  '.join(VALUES[field])}")
+    lines.append("\nThe OLED address takes effect on the next boot.")
+    return "\n".join(lines)
+
+
+def parse_command(line):
+    """Validate shortcuts before opening J-Link. Keep raw Zephyr commands intact."""
+    if not line or not line.isascii() or not line.isprintable() or not line.strip():
+        raise ValueError("Enter a single line of printable ASCII.")
+    name, *args = line.split()
+    field = name.lower()
+    if field == "show":
+        if args:
+            raise ValueError("Use show without arguments, or enter a field name.")
+        return field, None
+    if field not in VALUES:
+        return line, None
+    if not args:
+        return field, None
+    if len(args) == 1:
+        for value in VALUES[field]:
+            if value.lower() == args[0].lower():
+                return field, value
+    raise ValueError(f"Use {field} alone or with one of {', '.join(VALUES[field])}.")
+
+
+def execute(sock, name, value):
+    send = partial(command, sock)
+    if name == "show" or (name in VALUES and value is None):
+        reply = send("trainer settings show")
+        saved = parse_snapshot(reply)
+        return reply if name == "show" else f"{name} {saved[name]}"
+    if name in VALUES:
+        confirmations = apply_settings(send, {name: value})
+        return confirmations[0] if confirmations else f"Unchanged {name} {value}"
+    if name == "help":
+        return f"{send('help')}\n\n{settings_help()}"
+    return send(name)
 
 
 def commander():
@@ -119,13 +170,15 @@ def command(sock, line):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=settings_help(),
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", type=int, help="J-Link probe serial number")
     parser.add_argument("command", nargs="*", help="omit for an interactive shell")
     args = parser.parse_args()
+    request = parse_command(" ".join(args.command)) if args.command else None
     with open_rtt(args.serial) as sock:
-        if args.command:
-            print(command(sock, " ".join(args.command)))
+        if request:
+            print(execute(sock, *request))
             return
         while True:
             line = input(PROMPT.decode()).strip()
@@ -133,8 +186,8 @@ def main():
                 return
             if line:
                 try:
-                    print(command(sock, line))
-                except ValueError as error:
+                    print(execute(sock, *parse_command(line)))
+                except (ValueError, RuntimeError) as error:
                     print(error, file=sys.stderr)
 
 
@@ -143,5 +196,5 @@ if __name__ == "__main__":
         main()
     except (EOFError, KeyboardInterrupt):
         print()
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         sys.exit(f"RTT: {error}")
