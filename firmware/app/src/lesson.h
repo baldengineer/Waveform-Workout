@@ -9,8 +9,11 @@
 enum mode { SHAPE, AMP, FREQ, DC, XY, TRIG, MODE_COUNT };
 enum { VALUE_COUNT = 3, XY_DRIFT = VALUE_COUNT };
 enum {
-	CYCLE_SAMPLES = 48,
-	XY_DRIFT_CYCLE_SAMPLES = CYCLE_SAMPLES / 2,
+	DAC_MAX_RATE = 1000000,
+	MONO_SAMPLES = 1000,
+	XY_SAMPLES = MONO_SAMPLES / 2,
+	DRIFT_SINE_SAMPLES = 48,
+	XY_DRIFT_CYCLE_SAMPLES = DRIFT_SINE_SAMPLES / 2,
 	XY_BASE_HZ = 1000,
 	TRIGGER_PERIOD_US = 100,
 	RARE_PERIODS = 1000,
@@ -27,7 +30,7 @@ extern const char *const lesson_mode_names[MODE_COUNT];
 extern const char *const lesson_value_names[MODE_COUNT][VALUE_COUNT + 1];
 
 struct xy_drift {
-	uint16_t sine[CYCLE_SAMPLES];
+	uint16_t sine[DRIFT_SINE_SAMPLES];
 	unsigned int phase_a;
 	unsigned int phase_b;
 	unsigned int fraction_b;
@@ -44,6 +47,7 @@ void lesson_next_value(struct lesson *lesson);
 bool lesson_output_changed(const struct lesson *previous, const struct lesson *next);
 unsigned int lesson_mode_pixel(const struct lesson *lesson);
 unsigned int lesson_value_pixel(const struct lesson *lesson);
+unsigned int lesson_cycle_samples(const struct lesson *lesson);
 unsigned int lesson_sample_rate(const struct lesson *lesson);
 uint32_t lesson_sample(const struct lesson *lesson, unsigned int phase, unsigned int vref_mv);
 void xy_drift_init(struct xy_drift *drift, const struct lesson *lesson, unsigned int vref_mv);

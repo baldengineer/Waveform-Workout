@@ -145,6 +145,19 @@ For a board-only check, build the Zephyr sample `deps/zephyr/samples/basic/blink
 
 `app/src/lesson.c` defines the presets, physical pixel order, packed DAC samples and trigger sequences. `usb_console.c` initializes USB CDC ACM and monitors cable power and VDD independently of the trainer loop; Zephyr's serial shell handles terminal input and output. `outputs.c` drives both DACs from TIM6 using circular DMA. In TRIG, TIM2 starts TIM21 over ITR0. Two internal TIM2 compares load the next A and B pulse widths through DMA halfway through each 100 µs period. The trigger tables store one byte per width. DMA expands each byte into a 16-bit timer compare value, which the timers latch at rollover. SPI2 uses separate DMA channels for the front-panel pixels. [STM32L0x2 reference manual, tables 51 and 95](https://www.st.com/resource/en/reference_manual/rm0376-ultralowpower-stm32l0x2-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)
 
+### DAC update rates
+
+The [STM32L072 datasheet, table 67](https://www.st.com/resource/en/datasheet/stm32l072cb.pdf#page=109) specifies a maximum of 1 MS/s for small DAC steps. Larger transitions take longer to settle. TIM6 clocks both channels at the same instant. At 1 MS/s the 24 MHz timer counts 24 ticks per update.
+
+| Preset | Samples per cycle | Updates per channel |
+| --- | ---: | ---: |
+| 100 Hz sine, square or triangle | 1,000 | 100 kS/s |
+| 1 kHz sine, square or triangle | 1,000 | 1 MS/s |
+| 10 kHz sine, square or triangle | 100 | 1 MS/s |
+| 1 kHz XY at 0°, 90° or 180° | 500 | 500 kS/s |
+
+The 2,000-byte playback buffer holds one cycle of 1,000 shared 16-bit codes or 500 independent A/B pairs. For matching waveforms, DMA1 channels 2 and 4 read the same table and write separate DAC registers. A 1 Vpp, 1 kHz triangle advances about 2 mV per microsecond. At 100 Hz, a full cycle at 1 MS/s would require 20,000 bytes just for the shared table.
+
 XY drift uses a shared DAC sample rate of 24 ksample/s and advances B's sine phase slightly faster than A's. Every 10 ms the DMA interrupt refills the half of the buffer that just finished playing. Both phases carry over to the next refill.
 
 From `firmware`, a host C compiler can check the state transitions, LED positions, waveform samples and trigger sequences.
@@ -163,7 +176,7 @@ The [Renode test plan](tests/renode/README.md) covers front-panel debounce, indi
 | --- | --- |
 | Diagnostic LED and keys | `led0` drives D12. `sw0` reads MODE and `sw1` reads VALUE. A logical one means pressed. |
 | Nine front-panel pixels | `led-strip` uses SPI2 MOSI on PB15. A 24 MHz internal system clock supplies the 3 MHz SPI bit clock. DMA1 channels 5 and 6 feed SPI2 while leaving channels 2 and 4 available for the DAC. |
-| Analog outputs | `DAC_DT_SPEC_GET_BY_NAME(DT_PATH(zephyr_user), dac_a)` selects A on PA5, DAC channel 2. Use `dac_b` for B on PA4, DAC channel 1. For synchronized playback, use TIM6 and the DAC's `dual` DMA entry (DMA1 channel 2, request 9) to transfer packed 32-bit A/B pairs. |
+| Analog outputs | `dac_a` selects A on PA5, DAC channel 2. Use `dac_b` for B on PA4, DAC channel 1. The `dual` DMA entry (DMA1 channel 2, request 9) writes B or packed A/B pairs. The `output-a` entry (DMA1 channel 4, request 15) writes A in shared-table playback. TRIG reuses channel 4 for the marker. |
 | Source switches and digital outputs | On `/zephyr,user`, `a-select-gpios` and `b-select-gpios` select analog when asserted. `a-digital-gpios` and `b-digital-gpios` drive the digital paths. For timer output, enable `&pwm_a` (TIM21 CH1) or `&pwm_b` (TIM2 CH2) in an application overlay. |
 | STEMMA QT | `zephyr_i2c` is J6. Enable the `qt_vdd` regulator before the first transaction. The bus uses switched external pull-ups. The OLED build powers J6 for discovery and keeps it on while the panel is in use. |
 | Native USB | `zephyr_udc0` uses HSI48 with clock recovery from USB frames. The application connects CDC ACM to `zephyr,console` and `zephyr,shell-uart`. `vbus-present-gpios` on `/zephyr,user` and the `volt-sensor0` supply-voltage reading gate USB attachment. |

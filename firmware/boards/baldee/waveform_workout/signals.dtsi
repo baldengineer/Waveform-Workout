@@ -94,10 +94,14 @@ zephyr_i2c: &i2c1 {
 &dac1 {
 	pinctrl-0 = <&dac_out1_pa4 &dac_out2_pa5>;
 	pinctrl-names = "default";
-	/* DAC channel 1 issues one request per packed A/B sample pair. */
+	/* DAC1 can load both outputs or just B. DAC2 uses DMA1 channel 4
+	 * for A when both read the same table (RM0376 table 51).
+	 */
 	dmas = <&dma1 2 9 (STM32_DMA_PERIPH_TX | STM32_DMA_32BITS |
-			   STM32_DMA_MODE_CYCLIC | STM32_DMA_PRIORITY_HIGH)>;
-	dma-names = "dual";
+			   STM32_DMA_MODE_CYCLIC | STM32_DMA_PRIORITY_HIGH)>,
+	       <&dma1 4 15 (STM32_DMA_PERIPH_TX | STM32_DMA_MEM_16BITS | STM32_DMA_PERIPH_32BITS |
+			    STM32_DMA_MODE_CYCLIC | STM32_DMA_PRIORITY_HIGH)>;
+	dma-names = "dual", "output-a";
 	status = "okay";
 	#address-cells = <1>;
 	#size-cells = <0>;

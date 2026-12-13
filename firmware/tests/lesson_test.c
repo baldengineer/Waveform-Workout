@@ -59,16 +59,20 @@ static void test_analog(void)
 	struct lesson s = LESSON_DEFAULT;
 	static const double swing[] = {0.20, 0.50, 1.00};
 	static const unsigned int hz[] = {100, 1000, 10000};
+	static const unsigned int rates[] = {100000, 1000000, 1000000};
 	for (int shape = 0; shape < 3; ++shape) {
 		s.value[SHAPE] = shape;
 		for (int amp = 0; amp < 3; ++amp) {
 			s.value[AMP] = amp;
 			for (int f = 0; f < 3; ++f) {
 				s.value[FREQ] = f;
-				assert(lesson_sample_rate(&s) == hz[f] * CYCLE_SAMPLES);
-				for (int i = 0; i < CYCLE_SAMPLES; ++i) {
-					double angle = 2 * acos(-1) * i / CYCLE_SAMPLES;
-					double wave[] = {sin(angle), i < CYCLE_SAMPLES / 2 ? 1 : -1,
+				unsigned int count = lesson_cycle_samples(&s);
+				assert(count == rates[f] / hz[f] && count <= MONO_SAMPLES);
+				assert(lesson_sample_rate(&s) == rates[f]);
+				assert(24000000 % rates[f] == 0 && rates[f] <= DAC_MAX_RATE);
+				for (unsigned int i = 0; i < count; ++i) {
+					double angle = 2 * acos(-1) * i / count;
+					double wave[] = {sin(angle), i < count / 2 ? 1 : -1,
 							 2 * asin(sin(angle)) / acos(-1)};
 					uint32_t pair = lesson_sample(&s, i, 3447);
 					assert((pair >> 16) == (pair & 0xffff));
@@ -82,14 +86,15 @@ static void test_analog(void)
 		static const double dc[] = {0.25, 0.50, 1.00};
 		s.mode = DC;
 		s.value[DC] = v;
+		assert(lesson_cycle_samples(&s) == 1 && lesson_sample_rate(&s) == 0);
 		uint32_t target = expected_code(dc[v]);
 		assert(lesson_sample(&s, 0, 3447) == ((target << 16) | target));
 		s.mode = XY; /* Shape and frequency were left at triangle and 10 kHz. */
 		s.value[XY] = v;
-		assert(lesson_sample_rate(&s) == 1000 * CYCLE_SAMPLES);
-		for (int i = 0; i < CYCLE_SAMPLES; ++i) {
+		assert(lesson_sample_rate(&s) == 500000 && lesson_cycle_samples(&s) == 500);
+		for (int i = 0; i < XY_SAMPLES; ++i) {
 			uint32_t pair = lesson_sample(&s, i, 3447);
-			double angle = 2 * acos(-1) * i / CYCLE_SAMPLES;
+			double angle = 2 * acos(-1) * i / XY_SAMPLES;
 			int a = expected_code(0.75 + 0.5 * sin(angle));
 			int b = expected_code(0.75 + 0.5 * sin(angle + v * acos(-1) / 2));
 			assert(abs((int)(pair >> 16) - a) <= 1);

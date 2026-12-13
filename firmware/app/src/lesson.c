@@ -55,62 +55,95 @@ unsigned int lesson_value_pixel(const struct lesson *lesson)
 	return lesson_is_xy_drift(lesson) ? 1 : 2 - lesson->value[lesson->mode];
 }
 
-unsigned int lesson_sample_rate(const struct lesson *lesson)
+static const unsigned int hz[] = {100, 1000, 10000};
+/* Microvolts per shape unit for 200, 500 and 1000 mV peak-to-peak. */
+static const int scale_uv[] = {10, 25, 50};
+
+unsigned int lesson_cycle_samples(const struct lesson *lesson)
 {
-	static const unsigned int hz[] = {100, 1000, 10000};
-	if (lesson_is_xy_drift(lesson)) {
-		return XY_DRIFT_CYCLE_SAMPLES * XY_BASE_HZ;
+	if (lesson->mode == XY) {
+		return lesson_is_xy_drift(lesson) ? XY_DRIFT_CYCLE_SAMPLES : XY_SAMPLES;
 	}
-	return CYCLE_SAMPLES * (lesson->mode == XY ? XY_BASE_HZ : hz[lesson->value[FREQ]]);
+	if (lesson->mode == DC) {
+		return 1;
+	}
+	/* A cycle must fit in RAM and play at an exact timer divisor. */
+	unsigned int limit = DAC_MAX_RATE / hz[lesson->value[FREQ]];
+	return limit < MONO_SAMPLES ? limit : MONO_SAMPLES;
 }
 
-/* Signed shape in thousandths of peak amplitude, starting at the rising
- * center crossing for the sine and triangle.
- */
-static int shape_level(uint8_t shape, unsigned int phase)
+unsigned int lesson_sample_rate(const struct lesson *lesson)
 {
-	static const int16_t quarter_sine[] = {
-		0, 131, 259, 383, 500, 609, 707, 793, 866, 924, 966, 991, 1000
+	if (lesson->mode == DC) {
+		return 0;
+	}
+	unsigned int frequency = lesson->mode == XY ? XY_BASE_HZ : hz[lesson->value[FREQ]];
+	return lesson_cycle_samples(lesson) * frequency;
+}
+
+/* Signed shape in ten-thousandths of peak amplitude. Interpolate the
+ * quarter sine only while preparing a table, never in the DMA callback.
+ */
+static int shape_level(uint8_t shape, unsigned int phase, unsigned int count)
+{
+	enum { INTERVALS = 50 };
+	static const int16_t quarter_sine[INTERVALS + 1] = {
+		0, 314, 628, 941, 1253, 1564, 1874, 2181, 2487, 2790,
+		3090, 3387, 3681, 3971, 4258, 4540, 4818, 5090, 5358, 5621,
+		5878, 6129, 6374, 6613, 6845, 7071, 7290, 7501, 7705, 7902,
+		8090, 8271, 8443, 8607, 8763, 8910, 9048, 9178, 9298, 9409,
+		9511, 9603, 9686, 9759, 9823, 9877, 9921, 9956, 9980, 9995, 10000
 	};
-	unsigned int quarter = CYCLE_SAMPLES / 4;
+	unsigned int quarter = count / 4;
 	unsigned int quadrant = phase / quarter;
 	unsigned int step = phase % quarter;
 
 	if (shape == 1) {
-		return quadrant < 2 ? 1000 : -1000;
+		return quadrant < 2 ? 10000 : -10000;
 	}
 	if (quadrant & 1) {
 		step = quarter - step;
 	}
-	int level = shape == 2 ? (int)(1000 * step / quarter) : quarter_sine[step];
+	int level;
+	if (shape == 2) {
+		level = 10000 * step / quarter;
+	} else {
+		unsigned int index = step * INTERVALS / quarter;
+		unsigned int fraction = step * INTERVALS % quarter;
+		level = quarter_sine[index];
+		if (fraction) {
+			level += (quarter_sine[index + 1] - level) * fraction / quarter;
+		}
+	}
 	return quadrant < 2 ? level : -level;
 }
 
 static uint32_t dac_code(unsigned int microvolts, unsigned int vref_mv)
 {
-	/* Use 64 bits before scaling the 1.25 V peak by 4096. Only used when
-	 * preparing the table, never on the sample clock.
-	 */
-	unsigned int reference = 1000 * vref_mv;
-	return ((uint64_t)microvolts * 4096 + reference / 2) / reference;
+	/* Cancel 8 from 4096/1000 so the 1.25 V peak fits in 32 bits. */
+	unsigned int reference = 125 * vref_mv;
+	return (microvolts * 512 + reference / 2) / reference;
 }
 
 uint32_t lesson_sample(const struct lesson *lesson, unsigned int phase, unsigned int vref_mv)
 {
-	static const int vpp_mv[] = {200, 500, 1000};
 	static const unsigned int dc_uv[] = {250000, 500000, 1000000};
 	uint32_t a, b;
 
 	if (lesson->mode == DC) {
 		a = b = dac_code(dc_uv[lesson->value[DC]], vref_mv);
 	} else {
-		int peak_mv = vpp_mv[lesson->value[AMP]] / 2;
+		int scale = scale_uv[lesson->value[AMP]];
 		unsigned int shape = lesson->mode == XY ? 0 : lesson->value[SHAPE];
+		unsigned int count = lesson_cycle_samples(lesson);
 		unsigned int offset = lesson->mode == XY && !lesson_is_xy_drift(lesson) ?
-				      lesson->value[XY] * CYCLE_SAMPLES / 4 : 0;
-		a = dac_code(750000 + peak_mv * shape_level(shape, phase), vref_mv);
-		b = dac_code(750000 + peak_mv * shape_level(shape, (phase + offset) % CYCLE_SAMPLES),
-			     vref_mv);
+				      lesson->value[XY] * count / 4 : 0;
+		a = dac_code(750000 + scale * shape_level(shape, phase, count), vref_mv);
+		b = a;
+		if (offset) {
+			int level = shape_level(shape, (phase + offset) % count, count);
+			b = dac_code(750000 + scale * level, vref_mv);
+		}
 	}
 	return (a << 16) | b; /* DAC2 = J2 (A), DAC1 = TP3 (B). */
 }
@@ -120,21 +153,22 @@ void xy_drift_init(struct xy_drift *drift, const struct lesson *lesson, unsigned
 	drift->phase_a = 0;
 	drift->phase_b = 0;
 	drift->fraction_b = 0;
-	for (unsigned int i = 0; i < CYCLE_SAMPLES; ++i) {
-		drift->sine[i] = lesson_sample(lesson, i, vref_mv) >> 16;
+	for (unsigned int i = 0; i < DRIFT_SINE_SAMPLES; ++i) {
+		int level = shape_level(0, i, DRIFT_SINE_SAMPLES);
+		drift->sine[i] = dac_code(750000 + scale_uv[lesson->value[AMP]] * level, vref_mv);
 	}
 }
 
 static unsigned int advance_sine(unsigned int phase, unsigned int steps)
 {
 	phase += steps;
-	return phase >= CYCLE_SAMPLES ? phase - CYCLE_SAMPLES : phase;
+	return phase >= DRIFT_SINE_SAMPLES ? phase - DRIFT_SINE_SAMPLES : phase;
 }
 
 void xy_drift_fill(struct xy_drift *drift, uint32_t *samples, size_t count)
 {
 	enum {
-		STEPS_PER_TICK = CYCLE_SAMPLES / XY_DRIFT_CYCLE_SAMPLES,
+		STEPS_PER_TICK = DRIFT_SINE_SAMPLES / XY_DRIFT_CYCLE_SAMPLES,
 		WEIGHT_BITS = 10,
 		WEIGHT_SCALE = 1 << WEIGHT_BITS,
 		FRACTION_TO_WEIGHT = (WEIGHT_SCALE * WEIGHT_SCALE + XY_BASE_HZ / 2) / XY_BASE_HZ,

@@ -17,7 +17,9 @@
 #define TIMER_HZ DT_PROP(DT_NODELABEL(rcc), clock_frequency)
 BUILD_ASSERT(DT_PROP(DT_NODELABEL(rcc), apb1_prescaler) == 1 &&
 	     DT_PROP(DT_NODELABEL(rcc), apb2_prescaler) == 1);
-BUILD_ASSERT(TIMER_HZ % 1000000 == 0 && TIMER_HZ % (10000 * CYCLE_SAMPLES) == 0);
+BUILD_ASSERT(TIMER_HZ % DAC_MAX_RATE == 0 && TIMER_HZ % (100 * MONO_SAMPLES) == 0);
+BUILD_ASSERT(TIMER_HZ % (XY_BASE_HZ * XY_SAMPLES) == 0);
+BUILD_ASSERT(TIMER_HZ % (XY_BASE_HZ * XY_DRIFT_CYCLE_SAMPLES) == 0);
 
 static const struct gpio_dt_spec selectors[] = {
 	GPIO_DT_SPEC_GET(USER, a_select_gpios), GPIO_DT_SPEC_GET(USER, b_select_gpios)
@@ -35,17 +37,24 @@ struct dma_stream {
 #define DMA_STREAM(node, name) { DEVICE_DT_GET(DT_DMAS_CTLR_BY_NAME(node, name)), \
 	DT_DMAS_CELL_BY_NAME(node, name, channel), DT_DMAS_CELL_BY_NAME(node, name, slot) }
 static const struct dma_stream analog = DMA_STREAM(DAC_NODE, dual);
+static const struct dma_stream output_a = DMA_STREAM(DAC_NODE, output_a);
 static const struct dma_stream pulse = DMA_STREAM(MARKER_TIMER, pulse);
 static const struct dma_stream marker = DMA_STREAM(MARKER_TIMER, marker);
+/* TRIG and analog playback are mutually exclusive. outputs_idle stops
+ * their shared DMA channel once, via marker.
+ */
+BUILD_ASSERT(DT_DMAS_CELL_BY_NAME(DAC_NODE, output_a, channel) ==
+	     DT_DMAS_CELL_BY_NAME(MARKER_TIMER, marker, channel));
 
 /* outputs_idle() stops DMA before a new lesson fills either table. */
 BUILD_ASSERT(TRIGGER_PERIOD_US <= UINT8_MAX);
 /* At 24 ksample/s, each 10 ms half fits in the shared trigger table storage. */
 enum { DRIFT_HALF_SAMPLES = XY_DRIFT_CYCLE_SAMPLES * 10 };
-BUILD_ASSERT(2 * DRIFT_HALF_SAMPLES * sizeof(uint32_t) <= 2 * RARE_PERIODS);
+BUILD_ASSERT(2 * DRIFT_HALF_SAMPLES <= XY_SAMPLES);
 static struct xy_drift drift;
 static union {
-	uint32_t samples[2 * DRIFT_HALF_SAMPLES];
+	uint16_t mono[MONO_SAMPLES];
+	uint32_t samples[XY_SAMPLES];
 	struct {
 		uint8_t pulse_us[RARE_PERIODS];
 		uint8_t marker_us[RARE_PERIODS];
@@ -94,7 +103,7 @@ void outputs_idle(void)
 				 LL_APB1_GRP1_PERIPH_DAC1);
 	LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_TIM21);
 	TIM6->CR1 = 0;
-	DAC1->CR &= ~DAC_CR_DMAEN1;
+	DAC1->CR &= ~(DAC_CR_DMAEN1 | DAC_CR_DMAEN2);
 	TIM2->DIER = 0;
 	TIM2->CR1 = 0;
 	TIM21->CR1 = 0;
@@ -224,38 +233,58 @@ static int start_analog(const struct lesson *lesson)
 	LL_APB1_GRP1_EnableClock(LL_APB1_GRP1_PERIPH_TIM6 | LL_APB1_GRP1_PERIPH_DAC1);
 	DAC1->CR |= DAC_CR_EN1 | DAC_CR_EN2;
 	uint32_t *samples = tables.samples;
-	unsigned int count = CYCLE_SAMPLES;
+	unsigned int count = lesson_cycle_samples(lesson);
 	unsigned int rate = lesson_sample_rate(lesson);
 	bool playback = lesson->mode != DC;
+	bool mono = lesson->mode < DC && !IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST);
 	dma_callback_t callback = NULL;
 	uint32_t first;
 	if (IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST)) {
 		/* The DMA table starts with phase 1. Phase 0 is primed below. */
 		static const uint16_t codes[] = {1457, 1457, 324, 324};
 		count = ARRAY_SIZE(codes);
-		rate = 1000000;
+		rate = DAC_MAX_RATE;
 		for (unsigned int i = 0; i < count; ++i) {
 			uint32_t code = codes[(i + 1) % count];
 			samples[i] = (code << 16) | code;
 		}
 		first = samples[count - 1];
 	} else if (lesson_is_xy_drift(lesson)) {
-		count = ARRAY_SIZE(tables.samples);
+		count = 2 * DRIFT_HALF_SAMPLES;
 		xy_drift_init(&drift, lesson, dac_a.vref_mv);
 		xy_drift_fill(&drift, &first, 1);
 		xy_drift_fill(&drift, samples, count);
 		callback = refill_drift;
 	} else {
-		count = playback ? CYCLE_SAMPLES : 1;
+		first = lesson_sample(lesson, 0, dac_a.vref_mv);
 		for (unsigned int i = 0; i < count; ++i) {
-			samples[i] = lesson_sample(lesson, (i + 1) % count, dac_a.vref_mv);
+			uint32_t pair = i + 1 == count ? first :
+					lesson_sample(lesson, i + 1, dac_a.vref_mv);
+			if (mono) {
+				tables.mono[i] = (uint16_t)pair;
+			} else {
+				samples[i] = pair;
+			}
 		}
-		first = samples[count - 1];
 	}
-	TIM6->ARR = TIMER_HZ / rate - 1;
-	DAC1->SR = DAC_SR_DMAUDR1;
+	TIM6->ARR = playback ? TIMER_HZ / rate - 1 : 0;
+	DAC1->SR = DAC_SR_DMAUDR1 | DAC_SR_DMAUDR2;
 	DAC1->DHR12RD = first;
-	if (playback) {
+	if (mono) {
+		/* Both DACs latch on the same TIM6 event. Each DMA request
+		 * zero-extends the same halfword to a full DAC register write.
+		 */
+		int rc = start_dma(&analog, tables.mono, count, sizeof(uint16_t),
+				   sizeof(uint32_t), &DAC1->DHR12R1, NULL);
+		if (!rc) {
+			rc = start_dma(&output_a, tables.mono, count, sizeof(uint16_t),
+				       sizeof(uint32_t), &DAC1->DHR12R2, NULL);
+		}
+		if (rc) {
+			return rc;
+		}
+		DAC1->CR |= DAC_CR_DMAEN1 | DAC_CR_DMAEN2;
+	} else if (playback) {
 		int rc = start_dma(&analog, samples, count, sizeof(*samples), sizeof(uint32_t),
 				   &DAC1->DHR12RD, callback);
 		if (rc) {
