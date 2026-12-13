@@ -21,6 +21,15 @@
 # User-specific KiCad settings and caches
 *.kicad_prl
 fp-info-cache
+/kicad/fabrication-toolkit-options.json
+
+# Local fabrication exports and timestamped backups
+/kicad/production/netlist.ipc
+/kicad/production/oscilloscope_trainer_hw.zip
+/kicad/production/backups/oscilloscope_trainer_hw_*.zip
+
+# Local editor workspace
+/firmware/Oscilloscope Trainer.code-workspace
 
 # Editor locks, autosaves, and project backups
 ~*.lck
