@@ -51,7 +51,7 @@ From the project root, run the following command in PowerShell with Python 3.9 o
 py scripts\rtt.py
 ```
 
-At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
+At the `trainer:~$` prompt, enter `show` for the full preset. Enter a [setting](#saved-settings) by itself to read it, or add a value to change it. The shortcuts cover `mode`, `shape`, `amp`, `freq`, `dc`, `xy`, `trig` and `oled_addr`. The launcher passes [`led_timeout`](#mode-and-value-leds) directly to the firmware. Type `help` for the choices and `exit` or Ctrl+C to release the probe.
 
 You can also run a single command from PowerShell. This example reads the preset and frequency, then selects a 10 kHz square wave and makes frequency the active row.
 
@@ -94,7 +94,7 @@ USB descriptors identify the device as `Waveform Workout`, with its MCU hardware
 
 Use DC coupling and a 1 MΩ input. Connect CH1 to J2 and CH2 to TP3 with ground at TP4. With fresh EEPROM, both channels should show matching 1 kHz sines from about +0.25 to +1.25 V.
 
-The panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the panel is lit, MODE selects the next row and VALUE cycles its settings. Two seconds after the last debounced press, all nine pixels go dark and the OLED releases J6 power. Holding a button or editing over USB does not extend the timeout.
+By default, the panel starts dark on both battery and USB power. Press either button once to see the current row and value on the indicators and the optional OLED. That first press leaves playback and EEPROM untouched. While the LEDs are lit, MODE selects the next row and VALUE cycles its settings. Both the LEDs and the optional OLED default to two seconds after the last debounced press. You can [change the LED timeout](#mode-and-value-leds) independently.
 
 Between events the CPU enters ordinary Sleep while the active waveform timer and DMA continue driving the outputs. D12 gives a 20 ms heartbeat every five seconds during normal trainer operation and stays on after an application setup or update error.
 
@@ -109,7 +109,7 @@ trainer settings set mode xy
 
 ## Saved settings
 
-The trainer restores the active mode, the value of each row, and the OLED address from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save. Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. Older firmware presets retain their waveform settings and start with OLED address `0x3D`. The next save upgrades the record. With no valid record, the trainer uses the factory settings below.
+The trainer restores the active mode, the value of each row, the OLED address and the LED timeout from the STM32's internal data EEPROM. Button and shell edits save immediately. The firmware skips writes for identical current-format records and reads each new record back before confirming a save. Two versioned, checksummed records occupy the first 32 bytes of EEPROM. An interrupted update leaves the previous record available. Older presets keep their waveform settings and any saved OLED address, with a two-second LED timeout. The next save upgrades the record. With no valid record, the trainer uses the factory settings below.
 
 In the trainer firmware, `show` prints the full saved preset. Enter a lowercase field name to read it, or add a value to set it. Short commands accept values in either case. For example, at the Zephyr prompt over USB or RTT, try the following commands.
 
@@ -133,8 +133,22 @@ The last command prints `freq 10kHz`. Editing an inactive row preserves the acti
 | `xy` | `0deg`, `90deg`, `180deg`, `drift` | `0deg` |
 | `trig` | `rare-pulse`, `pulse-width`, `missing` | `rare-pulse` |
 | `oled_addr` (shell only) | `0x3C`, `0x3D` | `0x3D` |
+| `led_timeout` (shell only) | `1`–`255` seconds, `off` or `0` for always on | `2` |
 
 To check persistence, run the example commands, press reset, and run `trainer settings show` again. The scope should still show a 10 kHz square wave. Wake the panel, press VALUE in the frequency row, then power-cycle the board to check that the buttons also save the new 100 Hz selection. The separate filter diagnostic ignores trainer settings.
+
+### MODE and VALUE LEDs
+
+Use the Zephyr shell over USB or RTT. The same setting applies on battery and USB and survives power cycles.
+
+| Command | Effect |
+| --- | --- |
+| `led_timeout` | Read the saved timeout in seconds or `off`. |
+| `led_timeout 10` | Keep the LEDs lit for ten seconds after each button press. |
+| `led_timeout off` or `led_timeout 0` | Light the current selection immediately and at every boot. The first button press edits the selection. |
+| `led_timeout 2` | Restore the factory timeout. |
+
+Changing to a timed setting starts a fresh countdown if the LEDs are lit. Dark LEDs stay dark until the next button press. Holding a button or changing waveform settings in the shell does not restart the countdown. The optional OLED still wakes only on a button press and releases J6 power after two seconds of inactivity.
 
 ## Optional SSD1306 OLED
 
@@ -215,4 +229,4 @@ The [Renode test plan](tests/renode/README.md) covers front-panel debounce, indi
 | STEMMA QT | `zephyr_i2c` is J6. Enable the `qt_vdd` regulator before the first transaction. The bus uses switched external pull-ups. The OLED build powers J6 for discovery and keeps it on while the panel is in use. |
 | Native USB | `zephyr_udc0` uses HSI48 with clock recovery from USB frames. The application connects CDC ACM to `zephyr,console` and `zephyr,shell-uart`. `vbus-present-gpios` on `/zephyr,user` and the `volt-sensor0` supply-voltage reading gate USB attachment. |
 
-At boot the trainer sends an all-off frame. At TP21 (marked **LED DATA**), check that all 216 high pulses, including the first one for VAL 3, are about 333 ns wide. The 3 MHz encoding starts and ends each symbol low; a one is about 667 ns high. The nominal 1.00 µs zero-bit low interval is at the fitted LEDs' upper limit. After the last pulse, check that the data line stays low for at least 280 µs to latch the frame.
+At boot the trainer sends an all-off frame. With `led_timeout off`, a second frame lights the saved selection. At TP21 (marked **LED DATA**), check that all 216 high pulses in the first frame, including the first one for VAL 3, are about 333 ns wide. The 3 MHz encoding starts and ends each symbol low. A one is about 667 ns high. The nominal 1.00 µs zero-bit low interval is at the fitted LEDs' upper limit. After the last pulse, check that the data line stays low for at least 280 µs to latch the frame.

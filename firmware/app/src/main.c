@@ -37,7 +37,7 @@ struct reply {
 	int rc;
 };
 
-enum panel_action { NEXT_MODE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS };
+enum panel_action { NEXT_MODE, NEXT_VALUE, SET_MODE, SET_VALUE, SET_OLED_ADDRESS, SET_LED_TIMEOUT };
 struct panel_event {
 	enum panel_action action;
 	uint8_t field;
@@ -80,6 +80,11 @@ int trainer_set_oled_address(uint8_t address)
 	return submit_edit((struct panel_event){ .action = SET_OLED_ADDRESS, .value = address });
 }
 
+int trainer_set_led_timeout(uint8_t seconds)
+{
+	return submit_edit((struct panel_event){ .action = SET_LED_TIMEOUT, .value = seconds });
+}
+
 static void on_key(struct input_event *event, void *context)
 {
 	ARG_UNUSED(context);
@@ -116,14 +121,31 @@ static int display(const struct lesson *lesson)
 	return rc ? rc : power_rc;
 }
 
+/* A zero deadline means dark. Always-on LEDs have no scheduled wakeup. */
+#define LED_ALWAYS_ON INT64_MAX
+#define OLED_TIMEOUT_MS 2000
+
+static int64_t led_deadline(int64_t start, uint8_t seconds)
+{
+	return seconds ? start + seconds * MSEC_PER_SEC : LED_ALWAYS_ON;
+}
+
+static k_timeout_t panel_timeout(int64_t led_until, int64_t oled_until)
+{
+	if (oled_until && (!led_until || oled_until < led_until)) {
+		return K_TIMEOUT_ABS_MS(oled_until);
+	}
+	return led_until && led_until != LED_ALWAYS_ON ? K_TIMEOUT_ABS_MS(led_until) : K_FOREVER;
+}
+
 static int run_trainer(void)
 {
 	struct lesson lesson = LESSON_DEFAULT;
 	if (IS_ENABLED(CONFIG_WORKOUT_FILTER_TEST)) {
 		return outputs_apply(&lesson);
 	}
-	uint8_t oled_address = OLED_ADDRESS_DEFAULT;
-	int load_rc = preset_load(&lesson, &oled_address);
+	struct panel_settings panel = PANEL_SETTINGS_DEFAULT;
+	int load_rc = preset_load(&lesson, &panel);
 	if (load_rc && load_rc != -ENOENT) {
 		indicate_fault();
 	}
@@ -131,38 +153,51 @@ static int run_trainer(void)
 	if (rc) {
 		return rc;
 	}
-	const uint8_t boot_oled_address = oled_address;
-	int64_t panel_until = 0;
+	const uint8_t boot_oled_address = panel.oled_address;
+	int64_t led_until = panel.led_timeout_s ? 0 : LED_ALWAYS_ON;
+	int64_t oled_until = 0;
+	if (led_until == LED_ALWAYS_ON && display(&lesson)) {
+		indicate_fault();
+	}
 	bool outputs_running = true;
 	atomic_set(&accepting_edits, 1);
 	for (;;) {
 		struct panel_event event;
-		k_timeout_t timeout = panel_until ? K_TIMEOUT_ABS_MS(panel_until) : K_FOREVER;
-		if (k_msgq_get(&events, &event, timeout) != 0) {
-			if (display(NULL)) {
-				indicate_fault();
+		if (k_msgq_get(&events, &event, panel_timeout(led_until, oled_until)) != 0) {
+			int64_t now = k_uptime_get();
+			if (led_until && now >= led_until) {
+				if (display(NULL)) {
+					indicate_fault();
+				}
+				led_until = 0;
 			}
-			if (IS_ENABLED(CONFIG_WORKOUT_OLED)) {
+			if (IS_ENABLED(CONFIG_WORKOUT_OLED) && oled_until && now >= oled_until) {
 				oled_sleep();
+				oled_until = 0;
 			}
-			panel_until = 0;
 			continue;
 		}
 		bool press = event.action == NEXT_MODE || event.action == NEXT_VALUE;
-		bool wake_only = press && event.pressed_at >= panel_until;
+		bool wake_only = press && event.pressed_at >= led_until;
+		bool wake_oled = press && event.pressed_at >= oled_until;
+		uint8_t previous_timeout = panel.led_timeout_s;
 		if (press) {
-			panel_until = event.pressed_at + 2000;
+			led_until = led_deadline(event.pressed_at, panel.led_timeout_s);
+			if (IS_ENABLED(CONFIG_WORKOUT_OLED)) {
+				oled_until = event.pressed_at + OLED_TIMEOUT_MS;
+			}
 		}
 		rc = 0;
 		if (!wake_only) {
 			struct lesson next = lesson;
-			uint8_t next_address = oled_address;
+			struct panel_settings next_panel = panel;
 			switch (event.action) {
 			case NEXT_MODE: lesson_next_mode(&next); break;
 			case NEXT_VALUE: lesson_next_value(&next); break;
 			case SET_MODE: next.mode = event.value; break;
 			case SET_VALUE: next.value[event.field] = event.value; break;
-			case SET_OLED_ADDRESS: next_address = event.value; break;
+			case SET_OLED_ADDRESS: next_panel.oled_address = event.value; break;
+			case SET_LED_TIMEOUT: next_panel.led_timeout_s = event.value; break;
 			}
 			if (!outputs_running || lesson_output_changed(&lesson, &next)) {
 				rc = outputs_apply(&next);
@@ -170,23 +205,29 @@ static int run_trainer(void)
 			}
 			if (!rc) {
 				lesson = next;
-				rc = preset_save(&lesson, next_address);
+				rc = preset_save(&lesson, &next_panel);
 				if (!rc) {
-					oled_address = next_address;
+					panel = next_panel;
 				}
 			}
 		}
-		if (k_uptime_get() < panel_until) {
+		/* A timed setting restarts the countdown only if the LEDs are lit. */
+		int64_t now = k_uptime_get();
+		if (panel.led_timeout_s != previous_timeout &&
+		    (!panel.led_timeout_s || now < led_until)) {
+			led_until = led_deadline(now, panel.led_timeout_s);
+		}
+		if (now < led_until) {
 			int led_rc = display(&lesson);
 			if (!rc) {
 				rc = led_rc;
 			}
-			if (IS_ENABLED(CONFIG_WORKOUT_OLED)) {
-				if (wake_only) {
-					oled_wake(boot_oled_address);
-				}
-				oled_show(&lesson);
+		}
+		if (IS_ENABLED(CONFIG_WORKOUT_OLED) && now < oled_until) {
+			if (wake_oled) {
+				oled_wake(boot_oled_address);
 			}
+			oled_show(&lesson);
 		}
 		if (rc) {
 			indicate_fault();

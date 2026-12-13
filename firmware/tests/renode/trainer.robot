@@ -15,6 +15,11 @@ Create Trainer
     Execute Command    sysbus LoadELF "${ELF}"
     Create Terminal Tester    sysbus.usart1    defaultPauseEmulation=True
 
+Create Trainer With Pixels
+    Create Trainer    0x3D
+    Execute Command    include "${CURDIR}/PixelCapture.cs"
+    Execute Command    machine LoadPlatformDescriptionFromString "pixels: Mocks.PixelCapture @ spi2"
+
 Boot Trainer
     [Arguments]    ${expected}    ${vbus_pin}=true
     # PA15 is the active-low VBUS detector. High represents no cable.
@@ -177,10 +182,37 @@ Legacy Preset Upgrades And Sequence Wraps
     Tap Key    12
     Write Line To Uart    trainer settings show
     Wait For Line On Uart    oled_addr 0x3D
+    Wait For Line On Uart    led_timeout 2
     Press Key    12    shape triangle
     ${header}=    Execute Command    sysbus ReadWord 0x08080010
-    Should Be Equal As Integers    ${header}    0x0002
+    Should Be Equal As Integers    ${header}    0x0003
     Reset Trainer    shape triangle
+
+Version Two Preset Keeps OLED Address And Gains Checksummed LED Timeout
+    Create Trainer
+    # Version 2, sequence 1, square wave, OLED 0x3C, CRC-8/CCITT 0xF2.
+    Execute Command    sysbus WriteDoubleWord 0x08080000 0x01000102
+    Execute Command    sysbus WriteDoubleWord 0x08080004 0x00000102
+    Execute Command    sysbus WriteDoubleWord 0x08080008 0x00F23C00
+    Execute Command    sysbus WriteByte 0x0808000C 0xA5
+    Boot Trainer    shape square
+    Write Line To Uart    led_timeout
+    Wait For Line On Uart    led_timeout 2
+    Write Line To Uart    led_timeout 255
+    Wait For Line On Uart    Saved led_timeout 255
+    FOR    ${invalid}    IN    -1    256    2s    0x10
+        Write Line To Uart    led_timeout ${invalid}
+        Wait For Line On Uart    Use led_timeout
+    END
+    Reset Trainer    shape square
+    Write Line To Uart    show
+    Wait For Line On Uart    oled_addr 0x3C
+    Wait For Line On Uart    led_timeout 255
+    # Corrupt only the timeout in slot 1. Boot should fall back to slot 0.
+    Execute Command    sysbus WriteByte 0x0808001A 0
+    Reset Trainer    shape square
+    Write Line To Uart    led_timeout
+    Wait For Line On Uart    led_timeout 2
 
 MODE Selects Amplitude And Shell Edits Persist
     Create Trainer
@@ -343,9 +375,7 @@ Bouncing MODE And Shell Edit Both Persist
     Reset Trainer    amp 500mVpp
 
 Panel Edit Restarts Two Second Indicator Timeout
-    Create Trainer    0x3D
-    Execute Command    include "${CURDIR}/PixelCapture.cs"
-    Execute Command    machine LoadPlatformDescriptionFromString "pixels: Mocks.PixelCapture @ spi2"
+    Create Trainer With Pixels
     Boot Trainer    shape sine
     Check Pixel Frame    1
     Check J6 Power    ${False}
@@ -382,6 +412,69 @@ Panel Edit Restarts Two Second Indicator Timeout
     Wait For Log Entry    i2c1.panel: Received 2 bytes: [0x0, 0xAF]
     Check Test Counter    test_playback_requests    4
     Check Test Counter    test_idle_requests    0
+
+Longer LED Timeout Restarts On Press Without Keeping OLED Awake
+    Create Trainer With Pixels
+    Boot Trainer    shape sine
+    Write Line To Uart    led_timeout 4
+    Wait For Line On Uart    Saved led_timeout 4
+    Check Pixel Frame    1
+    Tap Key    12
+    Execute Command    emulation RunFor "2.1"
+    Check J6 Power    ${False}
+    Check Pixel Frame    2    7    2
+    Tap Key    12
+    Check J6 Power    ${True}
+    Execute Command    emulation RunFor "3.6"
+    Check J6 Power    ${False}
+    Check Pixel Frame    3    7    1
+    Execute Command    emulation RunFor "0.2"
+    Check Pixel Frame    4
+    # Shortening a running countdown leaves the OLED on its own two-second timer.
+    Tap Key    14
+    Check Pixel Frame    5    7    1
+    Write Line To Uart    led_timeout 1
+    Wait For Line On Uart    Saved led_timeout 1
+    Execute Command    emulation RunFor "0.8"
+    Check Pixel Frame    6    7    1
+    Execute Command    emulation RunFor "0.3"
+    Check Pixel Frame    7
+    Check J6 Power    ${True}
+    Check Test Counter    test_playback_requests    2
+
+Disabled LED Timeout Survives USB Removal And Battery Boot
+    Create Trainer With Pixels
+    Boot Trainer    shape sine    vbus_pin=false
+    Write Line To Uart    led_timeout off
+    Wait For Line On Uart    Saved led_timeout off
+    Check Pixel Frame    2    7    2
+    Check J6 Power    ${False}
+    Execute Command    emulation RunFor "2.2"
+    Check Pixel Frame    2    7    2
+    Execute Command    sysbus.gpioPortA OnGPIO 15 true
+    Check USB After Two Polls    0    1    1
+    Execute Command    emulation RunFor "2.2"
+    Check Pixel Frame    2    7    2
+    Check Test Counter    test_playback_requests    1
+    Reset Trainer    shape sine
+    Write Line To Uart    led_timeout
+    Wait For Line On Uart    led_timeout off
+    Check Pixel Frame    2    7    2
+    Check J6 Power    ${False}
+    Tap Key    12
+    Check J6 Power    ${True}
+    Execute Command    emulation RunFor "2.2"
+    Check J6 Power    ${False}
+    Check Pixel Frame    3    7    1
+    Write Line To Uart    trainer settings set led_timeout 1
+    Wait For Line On Uart    Saved led_timeout 1
+    Check Pixel Frame    4    7    1
+    Execute Command    emulation RunFor "1.1"
+    Check Pixel Frame    5
+    Write Line To Uart    led_timeout 0
+    Wait For Line On Uart    Saved led_timeout off
+    Check Pixel Frame    6    7    1
+    Check Test Counter    test_playback_requests    2
 
 Battery Heartbeat Leaves The Panel Asleep
     Create Trainer    0x3D

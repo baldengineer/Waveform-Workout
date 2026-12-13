@@ -6,11 +6,20 @@
 #include <zephyr/shell/shell.h>
 #include <zephyr/shell/shell_string_conv.h>
 
+static void print_led_timeout(const struct shell *sh, const char *prefix, uint8_t seconds)
+{
+	if (seconds) {
+		shell_print(sh, "%sled_timeout %u", prefix, (unsigned int)seconds);
+	} else {
+		shell_print(sh, "%sled_timeout off", prefix);
+	}
+}
+
 static int print_settings(const struct shell *sh, const char *field)
 {
 	struct lesson saved = LESSON_DEFAULT;
-	uint8_t oled_address = OLED_ADDRESS_DEFAULT;
-	int rc = preset_load(&saved, &oled_address);
+	struct panel_settings panel = PANEL_SETTINGS_DEFAULT;
+	int rc = preset_load(&saved, &panel);
 	if (rc == -ENOENT) {
 		if (!field) {
 			shell_print(sh, "No valid EEPROM preset. Boot defaults:");
@@ -23,7 +32,10 @@ static int print_settings(const struct shell *sh, const char *field)
 		shell_print(sh, "mode %s", lesson_mode_names[saved.mode]);
 	}
 	if (!field || strcmp(field, "oled_addr") == 0) {
-		shell_print(sh, "oled_addr 0x%02X", (unsigned int)oled_address);
+		shell_print(sh, "oled_addr 0x%02X", (unsigned int)panel.oled_address);
+	}
+	if (!field || strcmp(field, "led_timeout") == 0) {
+		print_led_timeout(sh, "", panel.led_timeout_s);
 	}
 	for (int i = 0; i < MODE_COUNT; ++i) {
 		if (!field || strcmp(field, lesson_mode_names[i]) == 0) {
@@ -51,6 +63,24 @@ static int lookup(const char *name, const char *const names[], int count, bool i
 
 static int set_setting(const struct shell *sh, const char *key, const char *arg, bool ignore_case)
 {
+	if (strcmp(key, "led_timeout") == 0) {
+		int err = 0;
+		unsigned long seconds = 0;
+		if (strcasecmp(arg, "off") != 0) {
+			seconds = shell_strtoul(arg, 10, &err);
+			if (err || *arg < '0' || *arg > '9' || seconds > UINT8_MAX) {
+				shell_error(sh, "Use led_timeout 1-255 (seconds) or off (0)");
+				return -EINVAL;
+			}
+		}
+		err = trainer_set_led_timeout(seconds);
+		if (err) {
+			shell_error(sh, "Update failed (%d). Use trainer settings show to read EEPROM.", err);
+		} else {
+			print_led_timeout(sh, "Saved ", seconds);
+		}
+		return err;
+	}
 	if (strcmp(key, "oled_addr") == 0) {
 		int err = 0;
 		unsigned long address = shell_strtoul(arg, 0, &err);
@@ -72,7 +102,8 @@ static int set_setting(const struct shell *sh, const char *key, const char *arg,
 	if (strcmp(key, "mode") != 0) {
 		field = lookup(key, lesson_mode_names, MODE_COUNT, false);
 		if (field < 0) {
-			shell_error(sh, "Use mode, shape, amp, freq, dc, xy, trig or oled_addr");
+			shell_error(sh, "Use mode, shape, amp, freq, dc, xy, trig, "
+				    "oled_addr or led_timeout");
 			return -EINVAL;
 		}
 		names = lesson_value_names[field];
@@ -117,6 +148,8 @@ SHELL_CMD_ARG_REGISTER(dc, NULL, "DC level [250mV|500mV|1V]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(xy, NULL, "XY phase [0deg|90deg|180deg|drift]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(trig, NULL, "Trigger [rare-pulse|pulse-width|missing]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(oled_addr, NULL, "OLED on next boot [0x3C|0x3D]", cmd_field, 1, 1);
+SHELL_CMD_ARG_REGISTER(led_timeout, NULL,
+		       "MODE/VALUE LED sleep [1-255 seconds|off or 0 for always on]", cmd_field, 1, 1);
 
 SHELL_STATIC_SUBCMD_SET_CREATE(settings_commands,
 	SHELL_CMD_ARG(show, NULL, "Read the saved EEPROM preset.", cmd_show, 1, 0),
