@@ -3,8 +3,35 @@
 #include "trainer.h"
 #include <string.h>
 #include <strings.h>
+#include <zephyr/app_version.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/shell/shell_string_conv.h>
+#include <zephyr/version.h>
+
+static int cmd_version(const struct shell *sh, size_t argc, char **argv)
+{
+	struct lesson saved;
+	struct panel_settings panel = PANEL_SETTINGS_DEFAULT;
+	int rc = preset_load(&saved, &panel);
+
+	shell_print(sh, "Waveform Workout v" APP_VERSION_STRING);
+	shell_print(sh, "Build " WORKOUT_BUILD_SUMMARY);
+#if defined(CONFIG_SHELL_BACKEND_RTT)
+	shell_print(sh, "Console RTT");
+#elif DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_shell_uart), zephyr_cdc_acm_uart)
+	shell_print(sh, "Console USB");
+#else
+	shell_print(sh, "Console UART");
+#endif
+	if (rc && rc != -ENOENT) {
+		shell_error(sh, "Board ID unavailable (EEPROM read failed %d)", rc);
+	} else {
+		shell_print(sh, "Board ID %u", (unsigned int)panel.board_id);
+	}
+	shell_print(sh, "Zephyr " KERNEL_VERSION_STRING);
+	return rc == -ENOENT ? 0 : rc;
+}
 
 static void print_led_timeout(const struct shell *sh, const char *prefix, uint8_t seconds)
 {
@@ -163,6 +190,8 @@ static int cmd_field(const struct shell *sh, size_t argc, char **argv)
 	return set_setting(sh, argv[0], argv[1], true);
 }
 
+SHELL_CMD_ARG_REGISTER(version, NULL, "Show firmware build, console, board ID and Zephyr version.",
+		       cmd_version, 1, 0);
 SHELL_CMD_ARG_REGISTER(show, NULL, "Read all saved settings.", cmd_show, 1, 0);
 SHELL_CMD_ARG_REGISTER(mode, NULL, "Active row [shape|amp|freq|dc|xy|trig]", cmd_field, 1, 1);
 SHELL_CMD_ARG_REGISTER(shape, NULL, "Waveform [sine|square|triangle]", cmd_field, 1, 1);

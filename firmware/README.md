@@ -75,6 +75,7 @@ Useful commands are:
 
 ```text
 help
+version
 kernel version
 kernel uptime
 kernel thread list
@@ -89,6 +90,28 @@ To fit the 20 KiB SRAM, the single full-speed CDC interface uses a 512-byte USB 
 Both edges of the active-low VBUS detector wake the CPU. With cable power present, the application checks VDD through VREFINT every 100 ms. On battery, the USB controller, its dedicated 48 MHz clock, and the supply-monitor ADC are idle. A cable insertion triggers a fresh voltage check. USB attaches with cable power present and VDD at or above 3.1 V, and detaches below 3.0 V, on cable removal, or on a failed power reading. This adds hysteresis around the STM32's [3.0 V USB minimum supply](https://www.st.com/resource/en/datasheet/stm32l072kz.pdf). Reconnect the terminal if the serial device disappears and re-enumerates. A USB power-monitor setup error lights D12 and waveform initialization continues.
 
 USB descriptors identify the device as `Waveform Workout`, with its MCU hardware ID as the serial number. `CONFIG_WORKOUT_USB_VID` and `CONFIG_WORKOUT_USB_PID` default to Zephyr's development console IDs (`2fe3:0004`); use assigned IDs before distributing devices outside development. The implementation uses Zephyr's [USB device stack and CDC ACM class](https://docs.zephyrproject.org/latest/services/connectivity/usb/device_next/cdc_acm.html).
+
+## Firmware version
+
+Enter `version` at the trainer's USB or RTT prompt, or run `py scripts\rtt.py version` from the project root. An example response is shown below.
+
+```text
+Waveform Workout v0.1.0
+Build 23 (d3bf36fe)
+Console RTT
+Board ID 1
+Zephyr 4.5.0
+```
+
+The firmware version, build number and Git revision are stored in program flash. The command reads the [board ID](#board-id) from EEPROM without saving a preset. ID `0` means unassigned.
+
+| Zephyr command | Example response | Meaning |
+| --- | --- | --- |
+| `app version` | `0.1.0` | Application release from [app/VERSION](app/VERSION) |
+| `app build-version` | `23-gd3bf36fe` | Firmware commit count and first eight digits of the repository commit hash |
+| `kernel version` | `Zephyr version 4.5.0` | Zephyr kernel release |
+
+For a release, update [app/VERSION](app/VERSION) and commit before building. Each build checks Git, including incremental builds. The number counts commits affecting `firmware/`, including its documentation and tests. A hardware-only commit changes the hash and keeps the number. Tracked, uncommitted firmware changes add `-dirty`. A shallow checkout or an archive without Git history reports `unknown` for the build. Use a full clone for numbered images.
 
 ## First scope check
 

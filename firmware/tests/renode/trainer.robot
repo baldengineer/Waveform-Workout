@@ -267,6 +267,38 @@ Board ID Survives Button Edits And Can Be Cleared
     Write Line To Uart    board_id
     Wait For Line On Uart    board_id 0
 
+Version Reports The Running Build And Current Board ID Without Editing The Preset
+    Create Trainer
+    Boot Trainer    shape sine
+    ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+    Write Line To Uart    app version
+    Wait For Line On Uart    ^0[.]1[.]0$    treatAsRegex=true
+    Write Line To Uart    app build-version
+    ${build}=    Wait For Line On Uart    ^(?:([0-9]+)-g([0-9a-f]{8})(-dirty)?|unknown)$    treatAsRegex=true
+    IF    '${build.Line}' == 'unknown'
+        ${expected}=    Set Variable    Build unknown
+    ELSE
+        ${suffix}=    Set Variable If    '-dirty' in '${build.Line}'    ${SPACE}-dirty    ${EMPTY}
+        ${expected}=    Set Variable    Build ${build.Groups[0]} (${build.Groups[1]})${suffix}
+    END
+    FOR    ${id}    IN    0    42
+        IF    ${id} != 0
+            Write Line To Uart    board_id ${id}
+            Wait For Line On Uart    Saved board_id ${id}
+            ${before}=    Execute Command    sysbus ReadBytes 0x08080000 32
+        END
+        Write Line To Uart    version
+        Wait For Line On Uart    Waveform Workout v0.1.0
+        ${summary}=    Wait For Line On Uart    Build
+        Should Be Equal    ${summary.Line}    ${expected}
+        Wait For Line On Uart    Console UART
+        Wait For Line On Uart    Board ID ${id}
+        Wait For Line On Uart    Zephyr 4.5.0
+        ${after}=    Execute Command    sysbus ReadBytes 0x08080000 32
+        Should Be Equal    ${after}    ${before}
+        Check Test Counter    test_playback_requests    1
+    END
+
 MODE Selects Amplitude And Shell Edits Persist
     Create Trainer
     Boot Trainer    shape sine
