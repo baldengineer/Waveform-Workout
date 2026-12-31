@@ -2,10 +2,24 @@
 
 ![Assembled enclosure with the command sticker land, indicator row and finger buttons](assembled.png)
 
-The enclosure fits the 81.77 × 37.50 mm Rev 1 PCB with its back-mounted Keystone 1290-79 holder and 9 V PP3. The tray supports the board edges. The connector frame captures the PCB and lifts off for battery changes. With the lid fitted, the BNC, USB-C, STEMMA QT, power selector, and output B and ground clip points remain accessible.
+The enclosure is designed for the 81.77 × 37.50 mm Rev 1 PCB with its back-mounted Keystone 1290-79 holder and 9 V PP3. The tray supports the board edges. The connector frame captures the PCB and lifts off for battery changes. With the lid fitted, the BNC, USB-C, STEMMA QT, power selector, and output B and ground clip points remain accessible.
 
-- [Editable SolidCraft assembly](Waveform%20Workout%20R1.sc)
-- [Six-part print plate](Waveform%20Workout%20R1%20-%20print%20plate.3mf)
+**If the USB end of the PCB gets pinched, [print only the revised PP3 connector frame (spacer)](PP3%20connector%20frame.3mf).** Reuse the 9 V tray, lid, plungers, light guides and screws. Print the frame as supplied, with the PCB recess facing up.
+
+- [Editable PP3 assembly with the revised frame](Waveform%20Workout%20R1.sc)
+- [Original six-part print plate](Waveform%20Workout%20R1%20-%20print%20plate.3mf). For a new PP3 build, omit the original connector frame from this plate and use the revised frame above.
+
+## PP3 spacer fit
+
+On the first print, the PCB edge met the spacer at the BNC end while the USB end was still caught between the spacer and tray. The original recess allowed just 0.53 mm total clearance along the board. The revised spacer adds **0.65 mm at each end** and moves the retaining ledge beside D10 back 0.4 mm. The USB-C opening and tray supports are unchanged.
+
+| Dimension | Original spacer | Revised PP3 spacer |
+| --- | ---: | ---: |
+| PCB recess length × width | 82.30 × 38.00 mm | 83.60 × 38.50 mm |
+| Bare PCB clearance per end, centered | 0.27 mm | 0.92 mm |
+| Recess depth above the tray | 1.80 mm | 2.00 mm |
+
+With power disconnected, dry-fit the board in the upside-down spacer first. Both short edges should drop into the recess. Then seat the board flat on the tray ledges and lower the spacer over it. Check the seam on both sides of USB-C before installing the lid. If the seam stays open, lift the spacer and check both PCB edges. Avoid forcing the board toward the BNC. Its square shoulder has only 0.23 mm of clearance to the tray wall in the centered model. Leave the screws out until the seam closes by hand.
 
 The [flush Adafruit 128×64 OLED lid](oled/README.md) fits both the PP3 and USB-only enclosures. Print the replacement lid and offset RESET plunger. Reuse the frame, MODE and VALUE plungers, and eleven light guides.
 
@@ -15,7 +29,7 @@ The [flush Adafruit 128×64 OLED lid](oled/README.md) fits both the PP3 and USB-
 
 For a USB-powered build, omit the PP3 cell and Keystone BT1 holder and set the power selector to USB. The shallow tray takes the original lid, connector frame, three plungers, light guides and four M2.5 × 20 mm screws. If you already printed the PP3 enclosure, print just the USB tray and transfer the other parts. Use the print settings and tap dimensions below.
 
-The USB-only enclosure measures **86.8 × 51.6 × 32.8 mm** over the raised buttons, 9.8 mm shorter than the PP3 enclosure. The rear BNC has 1.36 mm of modeled clearance above the floor. All 156 solids in the populated PCB export with BT1 omitted clear the enclosure. A CAD comparison confirmed that all five upper parts have the same geometry in both versions. Physical fit is untested.
+The USB-only enclosure measures **86.8 × 51.6 × 32.8 mm** over the raised buttons, 9.8 mm shorter than the PP3 enclosure. The rear BNC has 1.36 mm of modeled clearance above the floor. All 156 solids in the populated PCB export with BT1 omitted clear the enclosure. The USB-only files retain the original frame. Physical fit is untested.
 
 - [USB tray only](usb-only/USB%20tray.3mf)
 - [Complete USB-only print plate](usb-only/Waveform%20Workout%20R1%20-%20USB%20print%20plate.3mf)
@@ -46,4 +60,6 @@ The assembled PP3 version measures 86.8 × 51.6 × 42.6 mm over the raised butto
 
 SolidCraft produced six closed bodies. The guide and plunger axes match the Rev 1 placement export. A solid-intersection check against the 173 solids in the populated KiCad STEP export found no overlap above 0.001 mm³. A 53 × 31 × 21.5 mm clearance envelope beneath the PCB also cleared all six printed parts. Each of the six exported print meshes is watertight.
 
-Physical fit is untested. On the first print, check that the buttons release with the lid screwed down, that adjacent indicators remain distinguishable, and that your USB overmold, BNC coupler, and output B probe clip fit together. The SolidCraft parameters `socketDia` and `runningGap` adjust the light-guide and plunger fits for your printer.
+The revised PP3 assembly cleared the populated board in CAD when centered and when shifted 0.8 mm toward USB. Center the board for button and light-guide alignment. The replacement mesh sliced as one manifold part in PrusaSlicer. Physical fit of the revision is untested.
+
+On the first print, check that the buttons release with the lid screwed down, that adjacent indicators remain distinguishable, and that your USB overmold, BNC coupler, and output B probe clip fit together. The SolidCraft parameters `socketDia` and `runningGap` adjust the light-guide and plunger fits for your printer.
