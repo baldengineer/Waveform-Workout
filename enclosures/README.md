@@ -4,6 +4,8 @@
 
 The enclosure is designed for the 81.77 × 37.50 mm Rev 1 PCB with its back-mounted Keystone 1290-79 holder and 9 V PP3. The tray supports the board edges. The connector frame captures the PCB and lifts off for battery changes. With the lid fitted, the BNC, USB-C, STEMMA QT, power selector, and output B and ground clip points remain accessible.
 
+For a flat top with the original button and LED holes, use the [one-piece lid with an integrated short spacer](flat-lid/README.md). It fits the full-height 9 V tray when J3 is the tallest component.
+
 **If the USB end of the PCB gets pinched, [print only the revised PP3 connector frame (spacer)](PP3%20connector%20frame.3mf).** Reuse the 9 V tray, lid, plungers, light guides and screws. Print the frame as supplied, with the PCB recess facing up.
 
 - [Editable PP3 assembly with the revised frame](Waveform%20Workout%20R1.sc)
